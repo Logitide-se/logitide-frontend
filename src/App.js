@@ -84,16 +84,18 @@ function fmtDuration(days) {
 }
 const statusColor = (s) => ({
   CRITICAL: '#ef4444', WATCH: '#f97316', OK: '#22c55e',
-  OVERSTOCK: '#a855f7', DEAD_STOCK: '#6b7280'
+  OVERSTOCK: '#a855f7', DEAD_STOCK: '#6b7280', NO_DATA: '#94a3b8'
 }[s] || '#6b7280');
 const statusLabel = (s) => ({
   CRITICAL: 'KRITISK', WATCH: 'BEVAKA', OK: 'OK',
-  OVERSTOCK: 'ÖVERLAGER', DEAD_STOCK: 'DÖTT LAGER'
+  OVERSTOCK: 'ÖVERLAGER', DEAD_STOCK: 'DÖTT LAGER', NO_DATA: 'SAKNAR DATA'
 }[s] || s);
 const abcColor = (abc) => ({ A: '#22c55e', B: '#f59e0b', C: '#6b7280' }[abc] || '#6b7280');
 
 // ─── LOKAL OMRÄKNING NÄR LEDTID ÄNDRAS ───────────────────────────────────
 function recalcArticle(a, newLeadTime) {
+  // Saldo eller förbrukning saknas i filen: ingen status eller inköpsförslag går att räkna
+  if (a.status === 'NO_DATA') return { ...a, lead_time_days: newLeadTime };
   // Speglar motor 3.0: säkerhetslager, beställningspunkt och status räknas om med ny ledtid.
   const lt = newLeadTime;
   const d = a.demand_per_day ?? 0;
@@ -1293,14 +1295,16 @@ function ArticleTable({ articles, showExplanation = true, hasCost = true, hasLoc
     }
     setEditingLedtid(null);
   };
-  const statusFilters = ['Alla', 'KRITISK', 'BEVAKA', 'OK', 'ÖVERLAGER'];
+  const statusFilters = ['Alla', 'KRITISK', 'BEVAKA', 'OK', 'ÖVERLAGER', 'DÖTT LAGER', 'SAKNAR DATA'];
   const abcFilters = ['Alla', 'A', 'B', 'C'];
   const filtered = articles?.filter(a => {
     const matchStatus = filter === 'Alla' ||
       (filter === 'KRITISK' && a.status === 'CRITICAL') ||
       (filter === 'BEVAKA' && a.status === 'WATCH') ||
       (filter === 'OK' && a.status === 'OK') ||
-      (filter === 'ÖVERLAGER' && a.status === 'OVERSTOCK');
+      (filter === 'ÖVERLAGER' && a.status === 'OVERSTOCK') ||
+      (filter === 'DÖTT LAGER' && a.status === 'DEAD_STOCK') ||
+      (filter === 'SAKNAR DATA' && (a.status === 'NO_DATA' || (a.data_flags || []).length > 0));
     const matchAbc = abcFilter === 'Alla' || a.abc === abcFilter;
     const matchSearch = !search || a.name?.toLowerCase().includes(search.toLowerCase()) || a.article?.toLowerCase().includes(search.toLowerCase());
     return matchStatus && matchAbc && matchSearch;
@@ -3204,7 +3208,7 @@ const nf = (n, d = 1) => (n == null || Number.isNaN(Number(n)) ? '—'
   : Number(n).toLocaleString('sv-SE', { maximumFractionDigits: d }));
 const LT_SOURCE = { fil: 'från filen', 'leverantör': 'din inställning för leverantören', artikel: 'din inställning för artikeln', standard: 'standardvärde – saknas i filen' };
 const MOQ_SOURCE = { fil: 'från filen', artikel: 'din inställning för artikeln', standard: 'saknas i filen' };
-const STATUS_SV = { CRITICAL: 'Kritisk', WATCH: 'Bevaka', OK: 'OK', OVERSTOCK: 'Överlager', DEAD_STOCK: 'Dött lager' };
+const STATUS_SV = { CRITICAL: 'Kritisk', WATCH: 'Bevaka', OK: 'OK', OVERSTOCK: 'Överlager', DEAD_STOCK: 'Dött lager', NO_DATA: 'Saknar data' };
 const CONF_LABEL = { 'HÖG': 'Hög', MEDEL: 'Medel', 'LÅG': 'Låg' };
 const CONF_TONE = { 'HÖG': 'good', MEDEL: 'warn', 'LÅG': 'crit' };
 
@@ -3338,13 +3342,13 @@ function ArticleDetailPanel({ article, onClose, onLedtidChange, ledtidOverride }
   const hasDemand = (a.demand_per_day || 0) > 0;
   const scale = Math.max(lt * 2, Math.min(cov, 400), 30);
   const pct = (v) => `${Math.max(0, Math.min(100, v / scale * 100))}%`;
-  const tone = { CRITICAL: 'crit', WATCH: 'warn', OVERSTOCK: 'over', DEAD_STOCK: 'dead' }[a.status] || 'good';
+  const tone = { CRITICAL: 'crit', WATCH: 'warn', OVERSTOCK: 'over', DEAD_STOCK: 'dead', NO_DATA: 'nodata' }[a.status] || 'good';
   const eta = a.eta_date && !['NaT', 'nat', 'null', 'None', 'undefined', ''].includes(String(a.eta_date).trim()) ? String(a.eta_date).slice(0, 10) : null;
   const kv = [
-    ['Saldo', `${fmt(a.stock)} st`],
+    ['Saldo', a.stock_missing ? 'saknas i filen' : `${fmt(a.stock)} st`],
     ['Beställt', a.ordered_qty > 0 ? `${fmt(a.ordered_qty)} st${eta ? ` · ${eta}` : ''}${a.order_late ? ' · försenad' : ''}` : '—'],
-    ['Förbrukning', hasDemand ? fmtRate(a.demand_per_day) : '—'],
-    ['Inköpspris', a.cost > 0 ? `${nf(a.cost, 2)} kr` : '—'],
+    ['Förbrukning', a.demand_missing ? 'saknas i filen' : (hasDemand ? fmtRate(a.demand_per_day) : '—')],
+    ['Inköpspris', a.cost > 0 ? `${nf(a.cost, 2)} kr` : (a.cost_missing ? 'saknas i filen' : '—')],
     ['Lagervärde', a.cost > 0 ? fmtKr(a.stock_value ?? a.stock * a.cost) : '—'],
     ['Plats', a.loc_original && a.loc_original !== 'nan' ? `${a.loc_original}${a.suggest_move ? ` → zon ${a.recommended_zone}` : ''}` : (a.loc || '—')],
   ];
@@ -3366,7 +3370,14 @@ function ArticleDetailPanel({ article, onClose, onLedtidChange, ledtidOverride }
           <button className="lt-icon-btn" onClick={onClose} aria-label="Stäng"><LtIcon name="x" /></button>
         </header>
 
-        {hasDemand && (
+        {(a.data_flags || []).length > 0 && (
+          <section className="lt-drawer-sec">
+            <div className="lt-drawer-label">Saknas i filen</div>
+            <ul className="lt-notes">{a.data_flags.map(f => <li key={f}>{f}</li>)}</ul>
+          </section>
+        )}
+
+        {hasDemand && a.status !== 'NO_DATA' && (
           <section className="lt-drawer-sec">
             <div className="lt-drawer-label">Täcktid mot ledtid</div>
             <div className="lt-cov" role="img" aria-label={`Lagret räcker ${nf(cov)} dagar, ledtid ${nf(lt, 0)} dagar`}>
@@ -3471,6 +3482,7 @@ const STATUS_SEGMENTS = [
   { key: 'ok', label: 'OK', cls: 'good' },
   { key: 'overstock', label: 'Överlager', cls: 'over' },
   { key: 'dead_stock', label: 'Dött lager', cls: 'dead' },
+  { key: 'no_data', label: 'Saknar data', cls: 'nodata' },
 ];
 function StatusBar({ summary }) {
   const total = Math.max(1, summary.total_articles || 0);
@@ -3485,7 +3497,7 @@ function StatusBar({ summary }) {
         ))}
       </div>
       <div className="lt-statuslegend">
-        {STATUS_SEGMENTS.map(s => (
+        {STATUS_SEGMENTS.filter(s => s.key !== 'no_data' || summary.no_data > 0).map(s => (
           <div key={s.key}>
             <span className={`lt-tone-dot ${s.cls}`} />
             <span>{s.label}</span>
@@ -3619,6 +3631,17 @@ function locationCheckCsv(rows, location) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function missingDataCsv(rows) {
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['Artikel', 'Benämning', 'Saknas'].join(';'),
+    ...rows.map(a => [esc(a.article), esc(a.name), esc((a.data_flags || []).join(', '))].join(';'))];
+  const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = 'saknade-varden.csv'; link.click();
+  URL.revokeObjectURL(url);
+}
+
 function DataCheck({ validation, summary, articles = [] }) {
   const [open, setOpen] = useState(false);
   const suspect = summary.suspect_locations || [];
@@ -3639,13 +3662,19 @@ function DataCheck({ validation, summary, articles = [] }) {
   if (summary.safety_stock_fallback > 0 && summary.xyz_available === false) missing.push(`Månadshistorik saknas — säkerhetslagret bygger på en antagen variation (${String(summary.safety_stock_assumed_cv ?? 0.5).replace('.', ',')}). Med 12 månaders historik blir det exaktare`);
   if (summary.confidence_low > 0) missing.push(`${fmt(summary.confidence_low)} förslag har låg säkerhet — se skälen under Uträkning`);
   const items = [...missing, ...warnings];
+  const gaps = [
+    ['saldo', summary.missing_stock_count, 'visas som Saknar data, inte som brist'],
+    ['förbrukning', summary.missing_demand_count, 'visas som Saknar data, inte som dött lager'],
+    ['inköpspris', summary.missing_price_count, 'inte med i kronorna'],
+  ].filter(g => g[1] > 0);
+  const gapArticles = articles.filter(a => (a.data_flags || []).length > 0);
   const locItems = suspect.map(l => ({
     l,
     text: `Platsen ”${l.location}”: ${fmt(l.articles_zero_stock)} artiklar har förbrukning men saldo 0 (${l.share_pct} % av platsens artiklar). ` +
       `Kontrollera om saldot stämmer — om varorna finns på plats är de inte slut. ` +
       `Det gäller ${fmt(l.critical)} av de kritiska${l.order_value_sek > 0 ? ` och ${fmtKr(l.order_value_sek)} av inköpsförslaget` : ''}.`,
   }));
-  if (!validation?.summary && !items.length && !locItems.length) return null;
+  if (!validation?.summary && !items.length && !locItems.length && !gaps.length) return null;
   const total = items.length + locItems.length;
   return (
     <div className="lt-datacheck">
@@ -3659,6 +3688,20 @@ function DataCheck({ validation, summary, articles = [] }) {
           </button>
         )}
       </div>
+      {gaps.length > 0 && (
+        <div className="lt-loccheck">
+          <div className="lt-loccheck-row">
+            <span className="lt-tone-dot warn" aria-hidden="true" />
+            <span className="lt-loccheck-text">
+              <b>Saknas i filen:</b> {gaps.map(([what, n, how]) => `${fmt(n)} artiklar utan ${what} (${how})`).join(' · ')}.
+              {' '}Tomma celler räknas inte som 0. Fyll i dem i affärssystemet och kör en ny export för en komplett bild.
+            </span>
+            <button className="lt-btn lt-btn-ghost lt-btn-sm" onClick={() => missingDataCsv(gapArticles)}>
+              Exportera lista
+            </button>
+          </div>
+        </div>
+      )}
       {locItems.length > 0 && (
         <div className="lt-loccheck">
           {locItems.map(({ l, text }) => (
