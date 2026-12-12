@@ -4384,7 +4384,7 @@ function FocusPanel({ focus, summary, onNavigate }) {
         : <>{fmt(a.too_low)} för låg · {fmt(a.too_high)} för hög{hasCost && <> · netto <b>{signed(a.net_sek)}</b> i lager</>}</> },
     { k: 'reduce', tone: 'over', n: '3', title: 'Minska inköp', tag: 'binder kapital', count: r.count,
       line: r.count === 0 ? 'Inga artiklar köps för mycket'
-        : hasCost ? <><b className="lt-focus-green">≈ {fmtKr(r.free_sek)}</b> kan frigöras</> : `${fmt(r.count)} artiklar` },
+        : hasCost ? <><b className="lt-focus-green">{fmtKr(r.free_sek)}</b> bundet nu{r.order_size > 0 ? ` · ${fmt(r.order_size)} för stora ordrar` : ''}</> : `${fmt(r.count)} artiklar` },
   ];
   const months = r.order_months || { A: 1, B: 2, C: 4 };
 
@@ -4449,13 +4449,13 @@ function FocusPanel({ focus, summary, onNavigate }) {
 
       <FocusTable id="minska" title="3. Minska inköp" active={tab === 'reduce'} rows={r.items}
         empty="Inga artiklar i överlager och inga order som räcker för länge."
-        head={['Köps / finns nu', 'Förslag', 'Frigör']}
+        head={['Köps / finns nu', 'Förslag', 'Över målet']}
         cols={[
           { k: 'now', cls: 'r', render: x => x.now },
           { k: 'sug', cls: 'r lt-focus-do', render: x => x.suggested },
-          { k: 'v', cls: 'r lt-focus-green', render: x => kr(x.value_sek) },
+          { k: 'v', cls: 'r lt-focus-green', render: x => (x.value_sek != null ? kr(x.value_sek) : '—') },
         ]}
-        note={<p className="lt-hint">Överlager = lager för mer än {summary.overstock_target_days || 180} dagar. En order bör räcka högst {months.A} mån för A-artiklar, {months.B} för B och {months.C} för C{r.has_order_qty ? '' : '. Filen saknar orderkvantitet, så bara MOQ och överlager kontrolleras'}.</p>} />
+        note={<p className="lt-hint">Bundet nu = överlager över målet + dött lager ({fmtKr(r.overstock_sek ?? r.free_sek)} + {fmtKr(r.dead_sek ?? 0)}), räknat direkt ur saldo, förbrukning och pris i filen. Överlager = lager för mer än {summary.overstock_target_days || 180} dagar; kronorna är det som ligger över. För stora ordrar visas utan kronor: filen visar hur länge ordern räcker, inte vad som går att frigöra. En order bör räcka högst {months.A} mån för A-artiklar, {months.B} för B och {months.C} för C{r.has_order_qty ? '' : '. Filen saknar orderkvantitet, så bara MOQ och överlager kontrolleras'}.</p>} />
     </section>
   );
 }
