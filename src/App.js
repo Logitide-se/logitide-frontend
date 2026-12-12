@@ -244,6 +244,13 @@ const statusLabel = (s) => ({
 const abcColor = (abc) => ({ A: '#22c55e', B: '#f59e0b', C: '#6b7280' }[abc] || '#6b7280');
 
 // ─── LOKAL OMRÄKNING NÄR LEDTID ÄNDRAS ───────────────────────────────────
+function moqMinSekSetting() {
+  try {
+    const v = JSON.parse(localStorage.getItem(ck('logitide-globalSettings')) || '{}').moqMinSek;
+    return v != null && v !== '' && Number(v) >= 0 ? Number(v) : 5000;
+  } catch { return 5000; }
+}
+
 function recalcArticle(a, newLeadTime) {
   // Saldo eller förbrukning saknas i filen: ingen status eller inköpsförslag går att räkna
   if (a.status === 'NO_DATA') return { ...a, lead_time_days: newLeadTime };
@@ -279,7 +286,10 @@ function recalcArticle(a, newLeadTime) {
   const need = upto - pos;
   const order_qty = belowRop && need > 0 ? Math.ceil(need / moq) * moq : 0;
   const afterDays = hasDemand ? (pos + order_qty) / d : 0;
-  const moq_warning = order_qty > 0 && moq > 1 && afterDays > 365;
+  // Varna bara när det MOQ lägger till är värt något (Inställningar, standard 5 000 kr). Utan pris: varna på tid.
+  const moqMinSek = moqMinSekSetting();
+  const moqExtra = (order_qty - Math.max(0, Math.ceil(need))) * (a.cost ?? 0);
+  const moq_warning = order_qty > 0 && moq > 1 && afterDays > 365 && !((a.cost ?? 0) > 0 && moqExtra < moqMinSek);
   return {
     ...a, lead_time_days: lt, lead_time_source: 'fil', status, order_qty,
     order_value: order_qty * (a.cost ?? 0), safety_stock_units: ss,
@@ -2285,7 +2295,8 @@ function CapitalTab({ data }) {
     <div className="tab-content">
       <div className="kpi-grid-3">
         <KpiCard label="BUNDET KAPITAL" value={fmtKr(summary.total_stock_value_sek)} sub={`varav ${fmtKr(summary.overstock_value_sek)} överlager`} color="#a855f7" />
-        <KpiCard label="INKÖPSBEHOV" value={fmtKr(summary.total_order_value_sek)} sub={`${fmt(summary.articles_to_order)} artiklar`} color="#3b82f6" />
+        <KpiCard label="INKÖPSBEHOV" value={fmtKr(summary.total_order_value_sek - (summary.moq_warning_value_sek || 0))}
+          sub={`${fmt(summary.articles_to_order - (summary.moq_excess_count || 0))} artiklar${summary.moq_warning_value_sek > 0 ? ` + ${fmtKr(summary.moq_warning_value_sek)} MOQ att kontrollera` : ''}`} color="#3b82f6" />
         <KpiCard label="DÖTT LAGER" value={`${fmt(summary.dead_stock)} art.`} sub={fmtKr(summary.dead_stock_value_sek)} color="#6b7280" />
       </div>
       <div className="capital-tabs">
@@ -2339,8 +2350,8 @@ function CapitalTab({ data }) {
                   <td><span className="abc-chip" style={{ background: abcColor(a.abc) }}>{a.abc}</span></td>
                   <td>{fmt(a.stock)}</td>
                   <td style={{ color: '#ef4444' }}>{fmtDays(a.coverage_days)}</td>
-                  <td><b>{fmt(a.order_qty)} st</b></td>
-                  <td>{fmtKr(a.order_value)}</td>
+                  <td><b>{fmt(a.order_qty)} st</b>{a.moq_warning && <div className="lt-warn-text">Kontrollera MOQ</div>}</td>
+                  <td style={a.moq_warning ? { color: 'var(--text3)' } : undefined}>{fmtKr(a.order_value)}</td>
                 </tr>
               ))}
             </tbody>
@@ -3084,6 +3095,15 @@ function SettingsTab({ data }) {
                   onFocus={e => e.target.style.borderColor = '#6366f1'}
                   onBlur={e => e.target.style.borderColor = 'var(--border)'} />
                 <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Varnar när MOQ gör att ett köp räcker längre än så. De förslagen räknas inte in i ordervärdet förrän du godkänt dem.</div>
+              </div>
+              <div>
+                <label style={labelStyle}>MOQ-varning bara över (kr)</label>
+                <input style={inputStyle} type="number" min="0" step="500"
+                  value={globalSettings.moqMinSek ?? 5000}
+                  onChange={e => setGlobalSettings(s => ({ ...s, moqMinSek: e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value) || 0) }))}
+                  onFocus={e => e.target.style.borderColor = '#6366f1'}
+                  onBlur={e => e.target.style.borderColor = 'var(--border)'} />
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Det MOQ lägger till utöver behovet måste vara värt minst så här mycket för att varna. Mindre belopp beställs som vanligt. 0 = varna för alla.</div>
               </div>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -3913,6 +3933,18 @@ function missingDataCsv(rows) {
   URL.revokeObjectURL(url);
 }
 
+function fileErrorCsv(neg, dup) {
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['Artikel', 'Benämning', 'Fel'].join(';'),
+    ...neg.map(a => [esc(a.article), esc(a.name), esc(`Minussaldo ${a.stock_in_file ?? ''} st`)].join(';')),
+    ...dup.map(a => [esc(a.article), esc(a.name), esc(`Samma artikelnummer på ${a.dup_name_rows} rader med olika benämning`)].join(';'))];
+  const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = 'fel-i-filen.csv'; link.click();
+  URL.revokeObjectURL(url);
+}
+
 function DataCheck({ validation, summary, articles = [] }) {
   const [open, setOpen] = useState(false);
   const suspect = summary.suspect_locations || [];
@@ -3928,7 +3960,6 @@ function DataCheck({ validation, summary, articles = [] }) {
     const [hy, hm] = summary.history_last_period.split('-');
     missing.push(`Förbrukningshistoriken slutar ${LT_MONTHS[Number(hm) - 1]} ${hy}, ${summary.history_age_months} månader sedan — prognosen bygger på den`);
   }
-  if (summary.moq_warning_count > 0) missing.push(`${fmt(summary.moq_warning_count)} inköpsförslag styrs av MOQ och ger lager för mer än ett år${summary.moq_warning_value_sek > 0 ? ` (${fmtKr(summary.moq_warning_value_sek)})` : ''} — kontrollera med leverantören`);
   if (summary.orders_confirm_eta > 0) missing.push(`${fmt(summary.orders_confirm_eta)} artiklar har order utan leveransdatum och saldo som inte räcker ledtiden — bekräfta datum`);
   if (summary.safety_stock_fallback > 0 && summary.xyz_available === false) missing.push(`Månadshistorik saknas — säkerhetslagret bygger på en antagen variation (${String(summary.safety_stock_assumed_cv ?? 0.5).replace('.', ',')}). Med 12 månaders historik blir det exaktare`);
   if (summary.confidence_low > 0) missing.push(`${fmt(summary.confidence_low)} förslag har låg säkerhet — se skälen under Uträkning`);
@@ -3939,13 +3970,20 @@ function DataCheck({ validation, summary, articles = [] }) {
     ['inköpspris', summary.missing_price_count, 'inte med i kronorna'],
   ].filter(g => g[1] > 0);
   const gapArticles = articles.filter(a => (a.data_flags || []).length > 0);
+  // Fel i filen som ger fel siffror visas alltid, inte bara bland anmärkningarna
+  const negArts = articles.filter(a => a.stock_negative);
+  const dupArts = articles.filter(a => Number(a.dup_name_rows) > 1);
+  const fileErrors = [
+    negArts.length > 0 && `${fmt(negArts.length)} artiklar har minussaldo (räknas som 0 st)`,
+    dupArts.length > 0 && `${fmt(dupArts.length)} artikelnummer används för flera olika artiklar (raderna har slagits ihop)`,
+  ].filter(Boolean);
   const locItems = suspect.map(l => ({
     l,
     text: `Platsen ”${l.location}”: ${fmt(l.articles_zero_stock)} artiklar har förbrukning men saldo 0 (${l.share_pct} % av platsens artiklar). ` +
       `Kontrollera om saldot stämmer — om varorna finns på plats är de inte slut. ` +
       `Det gäller ${fmt(l.critical)} av de kritiska${l.order_value_sek > 0 ? ` och ${fmtKr(l.order_value_sek)} av inköpsförslaget` : ''}.`,
   }));
-  if (!validation?.summary && !aiPoints(validation).length && !items.length && !locItems.length && !gaps.length) return null;
+  if (!validation?.summary && !aiPoints(validation).length && !items.length && !locItems.length && !gaps.length && !fileErrors.length) return null;
   const total = items.length + locItems.length;
   return (
     <div className="lt-datacheck">
@@ -3963,6 +4001,19 @@ function DataCheck({ validation, summary, articles = [] }) {
           </button>
         )}
       </div>
+      {fileErrors.length > 0 && (
+        <div className="lt-loccheck">
+          <div className="lt-loccheck-row">
+            <span className="lt-tone-dot crit" aria-hidden="true" />
+            <span className="lt-loccheck-text">
+              <b>Fel i filen:</b> {fileErrors.join(' · ')}. Rätta i affärssystemet och kör en ny export. Artiklarna står i listan.
+            </span>
+            <button className="lt-btn lt-btn-ghost lt-btn-sm" onClick={() => fileErrorCsv(negArts, dupArts)}>
+              Exportera lista
+            </button>
+          </div>
+        </div>
+      )}
       {gaps.length > 0 && (
         <div className="lt-loccheck">
           <div className="lt-loccheck-row">
@@ -4258,7 +4309,7 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
         facts.critA > 0 ? `${fmt(facts.critA)} är A-artiklar` : null,
       ].filter(Boolean).join(' och ') + (facts.outOfStock || facts.critA ? '. ' : '') +
         (hasCost && summary.total_risk_sek > 0 ? `Förbrukning för ${fmtKr(summary.total_risk_sek)} hinner inte täckas om inget görs. ` : '') +
-        (hasCost && summary.total_order_value_sek > 0 ? `Inköpsförslaget: ${fmt(summary.articles_to_order)} artiklar för ${fmtKr(summary.total_order_value_sek - (summary.moq_warning_value_sek || 0))}${summary.moq_warning_value_sek > 0 ? `. Dessutom ${fmt(summary.moq_excess_count)} förslag för ${fmtKr(summary.moq_warning_value_sek)} som blir stora på grund av MOQ och väntar på din kontroll` : ''}.` : 'Se inköpsförslaget för kvantiteter.'),
+        (hasCost && summary.total_order_value_sek > 0 ? `Inköpsförslaget: ${fmt(summary.articles_to_order - (summary.moq_excess_count || 0))} artiklar för ${fmtKr(summary.total_order_value_sek - (summary.moq_warning_value_sek || 0))}${summary.moq_warning_value_sek > 0 ? `. Dessutom ${fmt(summary.moq_excess_count)} förslag för ${fmtKr(summary.moq_warning_value_sek)} som blir stora på grund av MOQ och väntar på din kontroll` : ''}.` : 'Se inköpsförslaget för kvantiteter.'),
       cta: 'Öppna inköpslistan', tab: 'purchasing',
     };
   } else if (summary.articles_to_order > 0) {
@@ -4640,6 +4691,7 @@ function collectSettingsInto(form) {
     form.append('demand_method', gs.demandMethod === 'trend' ? 'trend' : 'snitt');
     if (['latest', 'average', 'forecast'].includes(gs.demandBasis)) form.append('demand_basis', gs.demandBasis);
     if (gs.moqMaxMonths) form.append('moq_max_months', String(gs.moqMaxMonths));
+    if (gs.moqMinSek != null && gs.moqMinSek !== '') form.append('moq_min_sek', String(gs.moqMinSek));
     // Artikel i Inställningar går före leverantör och fil (ledtid och MOQ)
     const lt = JSON.parse(localStorage.getItem(ck('logitide-articleOverrides')) || '{}');
     const mq = JSON.parse(localStorage.getItem(ck('logitide-articleMoq')) || '{}');
