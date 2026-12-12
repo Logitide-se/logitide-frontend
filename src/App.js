@@ -692,6 +692,7 @@ function ImportWizard({ onAnalysis, onClose, auth }) {
         if (globalSettings.defaultLeadTime) {
           form.append('global_lead_time', String(globalSettings.defaultLeadTime));
         }
+        form.append('demand_method', globalSettings.demandMethod === 'trend' ? 'trend' : 'snitt');
       } catch {}
       const headers = {};
       if (auth?.token) headers['Authorization'] = `Bearer ${auth.token}`;
@@ -1111,6 +1112,7 @@ function UploadPage({ onAnalysis, auth, onLogout, theme, onToggleTheme }) {
         if (globalSettings.defaultLeadTime) {
           formData.append('global_lead_time', String(globalSettings.defaultLeadTime));
         }
+        formData.append('demand_method', globalSettings.demandMethod === 'trend' ? 'trend' : 'snitt');
       } catch {}
       let res;
       try {
@@ -2884,6 +2886,16 @@ function SettingsTab({ data }) {
                   onBlur={e => e.target.style.borderColor = 'var(--border)'} />
                 <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Rekommenderat: 85–92%</div>
               </div>
+              <div>
+                <label style={labelStyle}>Förbrukning från månader</label>
+                <select style={inputStyle}
+                  value={globalSettings.demandMethod === 'trend' ? 'trend' : 'snitt'}
+                  onChange={e => setGlobalSettings(s => ({ ...s, demandMethod: e.target.value }))}>
+                  <option value="snitt">Snitt av månaderna, toppar kapade (rekommenderas)</option>
+                  <option value="trend">Trendprognos</option>
+                </select>
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Gäller när filen har månadskolumner. En egen kolumn för förbrukning per dag används alltid som den är. Gäller från nästa analys.</div>
+              </div>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <SectionSaveBtn section="global" />
@@ -3688,7 +3700,9 @@ function OverviewTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider, o
   if (summary.critical > 0) {
     brief = {
       tone: 'crit',
-      title: `${fmt(summary.critical)} av ${fmt(summary.articles_with_demand ?? summary.total_articles)} artiklar riskerar brist`,
+      title: summary.articles_with_demand != null
+        ? `${fmt(summary.critical)} av ${fmt(summary.articles_with_demand)} artiklar med förbrukning riskerar brist`
+        : `${fmt(summary.critical)} av ${fmt(summary.total_articles)} artiklar riskerar brist`,
       text: [
         facts.outOfStock > 0 ? `${fmt(facts.outOfStock)} är redan slut i lager${facts.outNoOrder ? ` (${fmt(facts.outNoOrder)} utan order)` : ''}` : null,
         facts.critA > 0 ? `${fmt(facts.critA)} är A-artiklar` : null,
@@ -3957,6 +3971,7 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
               {sourceName && <span className="lt-mono" title={sourceName}>{sourceName}</span>}
               <span className="lt-num">{fmt(summary?.total_articles)} artiklar</span>
               {summary?.analysis_timestamp && <span>Analyserad {summary.analysis_timestamp}</span>}
+              {summary?.demand_basis && <span title="Så räknas förbrukningen. Ändras under Inställningar.">Förbrukning: {summary.demand_basis.charAt(0).toLowerCase() + summary.demand_basis.slice(1)}</span>}
             </div>
           </div>
           <div className="lt-main-actions">
@@ -4078,6 +4093,7 @@ function collectSettingsInto(form) {
     if (Object.keys(valid).length) form.append('supplier_lead_times', JSON.stringify(valid));
     const gs = JSON.parse(localStorage.getItem('logitide-globalSettings') || '{}');
     if (gs.defaultLeadTime) form.append('global_lead_time', String(gs.defaultLeadTime));
+    form.append('demand_method', gs.demandMethod === 'trend' ? 'trend' : 'snitt');
     const sl = { A: gs.serviceLevelA, B: gs.serviceLevelB, C: gs.serviceLevelC };
     if (Object.values(sl).some(v => v != null && v !== '')) form.append('service_levels', JSON.stringify(sl));
   } catch {}
