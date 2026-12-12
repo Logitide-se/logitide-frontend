@@ -4292,6 +4292,171 @@ function HealthCheck({ data, auth, onNavigate }) {
   );
 }
 
+// ─── Fokus: Beställ nu / Justera beställningspunkt / Minska inköp ─────────
+// Tre listor och "Börja här" från backend (focus). På skärmen visas en lista i taget,
+// i utskrift/PDF alla tre (högst 10 rader var).
+const FOCUS_SHOW = 10;
+
+function FocusRows({ rows, cols, showAll, colSpan }) {
+  const [open, setOpen] = useState(null);
+  const list = showAll ? rows : rows.slice(0, FOCUS_SHOW);
+  return (
+    <tbody>
+      {list.map((r, i) => (
+        <React.Fragment key={`${r.article}-${i}`}>
+          <tr className={i >= FOCUS_SHOW ? 'lt-focus-extra' : undefined}>
+            <td>
+              <div className="lt-focus-art">
+                <b>{r.name || r.article}</b>
+                {r.abc && <span className={`lt-abc-key k${r.abc} sm`}>{r.abc}</span>}
+              </div>
+              {r.name && <div className="lt-mono lt-subtle lt-focus-artno">{r.article}</div>}
+            </td>
+            <td className="lt-focus-why">
+              {r.reason}
+              {r.check && <div className="lt-focus-check">{r.check_reason || 'Kontrollera innan beställning'}</div>}
+            </td>
+            {cols.map(c => <td key={c.k} className={`lt-num ${c.cls || ''}`}>{c.render(r)}</td>)}
+            <td className="lt-focus-calcbtn">
+              {r.calc && (
+                <button className="lt-btn lt-btn-ghost lt-btn-sm" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i}>
+                  {open === i ? 'Dölj' : 'Uträkning'}
+                </button>
+              )}
+            </td>
+          </tr>
+          {open === i && (
+            <tr className="lt-focus-calcrow"><td colSpan={colSpan}>{r.calc}</td></tr>
+          )}
+        </React.Fragment>
+      ))}
+    </tbody>
+  );
+}
+
+function FocusTable({ id, title, rows, head, cols, empty, active, note }) {
+  const [all, setAll] = useState(false);
+  const colSpan = 3 + cols.length;
+  return (
+    <div className={`lt-focus-list${active ? '' : ' lt-focus-hidden'}`} id={`fokus-${id}`}>
+      <div className="lt-focus-printtitle">{title}</div>
+      {note}
+      {rows.length === 0 ? <p className="lt-hint lt-focus-empty">{empty}</p> : (
+        <div className="lt-focus-tablewrap">
+          <table className="lt-focus-table">
+            <thead><tr>
+              <th>Artikel</th><th>Varför</th>
+              {head.map((h, i) => <th key={i} className="r">{h}</th>)}
+              <th />
+            </tr></thead>
+            <FocusRows rows={rows} cols={cols} showAll={all} colSpan={colSpan} />
+          </table>
+          {rows.length > FOCUS_SHOW && (
+            <button className="lt-link-btn lt-focus-more" onClick={() => setAll(v => !v)}>
+              {all ? 'Visa färre' : `Visa alla ${fmt(rows.length)}`}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FocusPanel({ focus, summary, onNavigate }) {
+  const [tab, setTab] = useState('order');
+  if (!focus) return null;
+  const hasCost = summary.has_cost_data;
+  const kr = (v) => (hasCost ? fmtKr(v) : '—');
+  const signed = (v) => (!hasCost ? '—' : v > 0 ? `+${fmtKr(v)}` : fmtKr(v));
+  const o = focus.order_now, a = focus.adjust_rop, r = focus.reduce;
+  const whatNow = a.basis === 'säkerhetslager' ? 'säkerhetslager' : 'beställningspunkt';
+  const cards = [
+    { k: 'order', tone: 'crit', n: '1', title: 'Beställ nu', tag: 'annars tar den slut', count: o.count,
+      line: o.count === 0 ? 'Inget behöver beställas nu'
+        : hasCost ? <>{o.risk_sek > 0 && <><b className="lt-focus-red">{fmtKr(o.risk_sek)}</b> i risk · </>}ordervärde {fmtKr(o.order_value_sek)}{o.check_value_sek > 0 ? ` + ${fmtKr(o.check_value_sek)} att kontrollera` : ''}</>
+        : `${fmt(o.critical)} kritiska` },
+    { k: 'adjust', tone: 'warn', n: '2', title: 'Justera beställningspunkt', tag: a.basis === 'säkerhetslager' ? 'jämfört med ert säkerhetslager' : 'jämfört med ert system', count: a.basis === 'saknas' ? null : a.count,
+      line: a.basis === 'saknas' ? 'Saknas i filen: se appens förslag'
+        : a.count === 0 ? `Alla ${fmt(a.compared)} jämförda ligger rätt`
+        : <>{fmt(a.too_low)} för låg · {fmt(a.too_high)} för hög{hasCost && <> · netto <b>{signed(a.net_sek)}</b> i lager</>}</> },
+    { k: 'reduce', tone: 'over', n: '3', title: 'Minska inköp', tag: 'binder kapital', count: r.count,
+      line: r.count === 0 ? 'Inga artiklar köps för mycket'
+        : hasCost ? <><b className="lt-focus-green">≈ {fmtKr(r.free_sek)}</b> kan frigöras</> : `${fmt(r.count)} artiklar` },
+  ];
+  const months = r.order_months || { A: 1, B: 2, C: 4 };
+
+  return (
+    <section className="lt-panel lt-panel-pad lt-focus">
+      <div className="lt-panel-head flat">
+        <div>
+          <div className="lt-eyebrow">Fokus</div>
+          <h3 className="lt-health-title">Var ska vi börja?</h3>
+        </div>
+        <span className="lt-hint">Sorterat efter kronor · bara artiklar med förbrukning</span>
+      </div>
+
+      {focus.start_here?.length > 0 && (
+        <div className="lt-focus-start">
+          <div className="lt-focus-start-label">Börja här</div>
+          <ol>{focus.start_here.map((t, i) => <li key={i}>{t}</li>)}</ol>
+        </div>
+      )}
+
+      <div className="lt-focus-cards" role="tablist">
+        {cards.map(c => (
+          <button key={c.k} role="tab" aria-selected={tab === c.k} className={`lt-focus-card ${c.tone}${tab === c.k ? ' on' : ''}`} onClick={() => setTab(c.k)}>
+            <div className="lt-focus-card-head"><span>{c.n}. {c.title}</span><span className="lt-subtle">{c.tag}</span></div>
+            <div className="lt-focus-card-n lt-num">{c.count == null ? '—' : fmt(c.count)} {c.count != null && <small>{c.count === 1 ? 'artikel' : 'artiklar'}</small>}</div>
+            <div className="lt-focus-card-line">{c.line}</div>
+          </button>
+        ))}
+      </div>
+
+      <FocusTable id="bestall" title="1. Beställ nu" active={tab === 'order'} rows={o.items}
+        empty="Ingen artikel har nått beställningspunkten."
+        head={['Gör så här', 'Ordervärde', 'I risk']}
+        cols={[
+          { k: 'do', cls: 'r lt-focus-do', render: x => x.action },
+          { k: 'v', cls: 'r', render: x => (x.value_sek > 0 ? kr(x.value_sek) : '—') },
+          { k: 'risk', cls: 'r lt-focus-red', render: x => (x.risk_sek > 0 ? kr(x.risk_sek) : '') },
+        ]}
+        note={o.count > o.items.length ? <p className="lt-hint">Visar de {fmt(o.items.length)} viktigaste av {fmt(o.count)}. Hela listan finns under <button className="lt-link-btn" onClick={() => onNavigate('purchasing')}>Inköp</button>.</p> : null} />
+
+      {a.basis === 'saknas' ? (
+        <FocusTable id="justera" title="2. Justera beställningspunkt" active={tab === 'adjust'} rows={a.suggestions || []}
+          empty="Inga A- eller B-artiklar med förbrukning."
+          head={['Säkerhetslager', 'Appens beställningspunkt']}
+          cols={[
+            { k: 'ss', cls: 'r', render: x => `${fmt(x.safety_stock)} st` },
+            { k: 'rop', cls: 'r lt-focus-do', render: x => `${fmt(x.suggested)} st` },
+          ]}
+          note={<div className="lt-focus-note">Filen saknar kundens beställningspunkt och säkerhetslager, så appen kan inte säga vad som ska ändras. Här är appens förslag för de viktigaste A- och B-artiklarna att jämföra med affärssystemet. Ta med kolumnen <b>Beställningspunkt</b> (eller <b>Säkerhetslager</b>) i nästa export, så jämför appen automatiskt.</div>} />
+      ) : (
+        <FocusTable id="justera" title="2. Justera beställningspunkt" active={tab === 'adjust'} rows={a.items}
+          empty={`Kundens ${whatNow} ligger inom 20 % från appens förslag för alla ${fmt(a.compared)} jämförda artiklar.`}
+          head={['Ert system', 'Appens förslag', 'Lager i kr']}
+          cols={[
+            { k: 'now', cls: 'r', render: x => `${fmt(x.now)} st` },
+            { k: 'new', cls: 'r lt-focus-do', render: x => `${x.direction === 'höj' ? '↑' : '↓'} ${fmt(x.suggested)} st` },
+            { k: 'v', cls: 'r', render: x => <span className={x.value_sek < 0 ? 'lt-focus-green' : ''}>{signed(x.value_sek)}</span> },
+          ]}
+          note={a.basis === 'säkerhetslager' ? <p className="lt-hint">Filen har säkerhetslager men ingen beställningspunkt, så säkerhetslagret jämförs. Plus = mer i lager (färre brister), minus = frigör kapital.</p>
+            : <p className="lt-hint">Visar artiklar där appens förslag skiljer mer än 20 %. Plus = mer i lager (färre brister), minus = frigör kapital.</p>} />
+      )}
+
+      <FocusTable id="minska" title="3. Minska inköp" active={tab === 'reduce'} rows={r.items}
+        empty="Inga artiklar i överlager och inga order som räcker för länge."
+        head={['Köps / finns nu', 'Förslag', 'Frigör']}
+        cols={[
+          { k: 'now', cls: 'r', render: x => x.now },
+          { k: 'sug', cls: 'r lt-focus-do', render: x => x.suggested },
+          { k: 'v', cls: 'r lt-focus-green', render: x => kr(x.value_sek) },
+        ]}
+        note={<p className="lt-hint">Överlager = lager för mer än {summary.overstock_target_days || 180} dagar. En order bör räcka högst {months.A} mån för A-artiklar, {months.B} för B och {months.C} för C{r.has_order_qty ? '' : '. Filen saknar orderkvantitet, så bara MOQ och överlager kontrolleras'}.</p>} />
+    </section>
+  );
+}
+
 // ─── Översikt ─────────────────────────────────────────────────────────────
 function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedtider, onNavigate = () => {} }) {
   const { summary, top_actions, abc_distribution, articles, validation } = data;
@@ -4342,7 +4507,10 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
     <div className="tab-content lt-overview">
       <HealthCheck data={data} auth={auth} onNavigate={onNavigate} />
 
-      <section className={`lt-brief ${brief.tone}`}>
+      {/* Fokus ersätter "Läget just nu" och åtgärdslistan. Äldre analyser utan fokus visar dem som förut. */}
+      {data.focus && <FocusPanel focus={data.focus} summary={summary} onNavigate={onNavigate} />}
+
+      {!data.focus && <section className={`lt-brief ${brief.tone}`}>
         <div className="lt-brief-main">
           <div className="lt-eyebrow">Läget just nu</div>
           <h2>{brief.title}</h2>
@@ -4359,7 +4527,7 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
             {brief.cta} <LtIcon name="arrow" />
           </button>
         )}
-      </section>
+      </section>}
 
       <DataCheck validation={validation} summary={summary} articles={articles} />
 
@@ -4400,7 +4568,7 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
           tooltip={"Saldo > 0 men ingen registrerad förbrukning. Binder kapital utan att bidra till servicenivån."} />
       </div>
 
-      {top_actions?.length > 0 && (
+      {!data.focus && top_actions?.length > 0 && (
         <section className="lt-panel lt-actionpanel">
           <div className="lt-panel-head">
             <div>
