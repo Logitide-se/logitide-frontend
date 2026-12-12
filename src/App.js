@@ -674,26 +674,7 @@ function ImportWizard({ onAnalysis, onClose, auth }) {
       const form = new FormData();
       files.forEach(f => form.append('files', f));
       form.append('mapping', JSON.stringify(confirmedMapping));
-      // Skicka zone_config från localStorage — backend gör ALL zonmappning
-      try {
-        const savedCfg = localStorage.getItem('logitide-slottingConfig');
-        if (savedCfg) form.append('zone_config', savedCfg);
-      } catch {}
-      // Skicka leverantörsledtider — backend applicerar per artikel
-      try {
-        const supplierSettings = JSON.parse(localStorage.getItem('logitide-supplierSettings') || '{}');
-        const validSupplier = Object.fromEntries(
-          Object.entries(supplierSettings).filter(([, v]) => v != null && v !== '')
-        );
-        if (Object.keys(validSupplier).length > 0) {
-          form.append('supplier_lead_times', JSON.stringify(validSupplier));
-        }
-        const globalSettings = JSON.parse(localStorage.getItem('logitide-globalSettings') || '{}');
-        if (globalSettings.defaultLeadTime) {
-          form.append('global_lead_time', String(globalSettings.defaultLeadTime));
-        }
-        form.append('demand_method', globalSettings.demandMethod === 'trend' ? 'trend' : 'snitt');
-      } catch {}
+      collectSettingsInto(form);
       const headers = {};
       if (auth?.token) headers['Authorization'] = `Bearer ${auth.token}`;
       const res = await fetch(`${API_URL}/import/run`, { method: 'POST', body: form, headers });
@@ -1094,26 +1075,7 @@ function UploadPage({ onAnalysis, auth, onLogout, theme, onToggleTheme }) {
       setLoadingMsg(loadingMessages[0]);
       const formData = new FormData();
       formData.append('file', file);
-      // Skicka zone_config från localStorage — backend gör ALL zonmappning
-      try {
-        const savedCfg = localStorage.getItem('logitide-slottingConfig');
-        if (savedCfg) formData.append('zone_config', savedCfg);
-      } catch {}
-      // Skicka leverantörsledtider — backend applicerar per artikel
-      try {
-        const supplierSettings = JSON.parse(localStorage.getItem('logitide-supplierSettings') || '{}');
-        const validSupplier = Object.fromEntries(
-          Object.entries(supplierSettings).filter(([, v]) => v != null && v !== '')
-        );
-        if (Object.keys(validSupplier).length > 0) {
-          formData.append('supplier_lead_times', JSON.stringify(validSupplier));
-        }
-        const globalSettings = JSON.parse(localStorage.getItem('logitide-globalSettings') || '{}');
-        if (globalSettings.defaultLeadTime) {
-          formData.append('global_lead_time', String(globalSettings.defaultLeadTime));
-        }
-        formData.append('demand_method', globalSettings.demandMethod === 'trend' ? 'trend' : 'snitt');
-      } catch {}
+      collectSettingsInto(formData);
       let res;
       try {
         const headers = {};
@@ -1534,6 +1496,7 @@ function PurchaseLine({ a, dec, onDecide, hasCost }) {
             {qty !== a.order_qty ? `förslag ${fmt(a.order_qty)}` : (moq > 1 ? `MOQ ${fmt(moq)}` : '')}
             {offPack && <span className="lt-warn-text"> · ej hel förp.</span>}
             {after != null && after > 365 && <span className="lt-warn-text"> · räcker {fmtDuration(after)}</span>}
+            {a.moq_warning && qty === a.order_qty && <div className="lt-warn-text">MOQ-varning · behov utan MOQ {fmt(a.order_qty_no_moq)} st</div>}
           </div>
         </td>
         <td className="num lt-num">{hasCost ? fmtKr(qty * (Number(a.cost) || 0)) : '—'}</td>
@@ -1639,6 +1602,9 @@ function PurchasingTab({ data }) {
     (x === 'Utan leverantör') - (y === 'Utan leverantör') || urgency(groups[x][0]) - urgency(groups[y][0]) || x.localeCompare(y, 'sv'));
 
   const valueOf = (list) => list.reduce((s, a) => s + qtyOf(a) * (Number(a.cost) || 0), 0);
+  // MOQ-förslag som ger mer lager än gränsen räknas in först när de är godkända
+  const moqHeld = active.filter(a => a.moq_warning && stOf(a) !== 'approved');
+  const counted = active.filter(a => !(a.moq_warning && stOf(a) !== 'approved'));
   const todayCount = active.filter(a => a.late_days > 0 || (dayDiff(a.last_order_date) ?? 99) <= 0).length;
   const weekCount = active.filter(a => !(a.late_days > 0) && (dayDiff(a.last_order_date) ?? 99) > 0 && dayDiff(a.last_order_date) <= 7).length;
   const lateCount = active.filter(a => a.late_days > 0).length;
@@ -1679,12 +1645,13 @@ function PurchasingTab({ data }) {
   } else {
     brief = {
       tone: lateCount ? 'crit' : 'warn',
-      title: `${fmt(active.length)} artiklar ska beställas${hasCost ? ` för ${fmtKr(valueOf(active))}` : ''}`,
+      title: `${fmt(active.length)} artiklar ska beställas${hasCost ? ` för ${fmtKr(valueOf(counted))}` : ''}`,
       text: [
         lateCount ? `${fmt(lateCount)} är redan för sent: de hinner ta slut innan en ny leverans kommer${hasCost && lateRisk ? ` (${fmtKr(lateRisk)} i risk)` : ''}` : null,
         todayCount - lateCount > 0 ? `${fmt(todayCount - lateCount)} till har sista beställningsdag idag` : null,
         weekCount ? `${fmt(weekCount)} inom en vecka` : null,
         expedite.length ? `${fmt(expedite.length)} leveranser behöver påskyndas` : null,
+        moqHeld.length ? `${fmt(moqHeld.length)} förslag${hasCost ? ` för ${fmtKr(valueOf(moqHeld))}` : ''} blir stora på grund av MOQ och räknas in först när du godkänt dem` : null,
       ].filter(Boolean).join('. ') + '.',
     };
   }
@@ -1733,8 +1700,8 @@ function PurchasingTab({ data }) {
         <KpiTile label="För sent" tone={lateCount ? 'crit' : null} value={fmt(lateCount)}
           sub={lateCount ? 'tar slut innan ny leverans kan komma' : 'inga artiklar'}
           tooltip={"Täcktiden är kortare än ledtiden. Även om du beställer idag blir det brist i ungefär (ledtid − täcktid) dagar.\nPåskynda leveransen eller hitta en snabbare leverantör."} />
-        <KpiTile label="Ordervärde" value={hasCost ? fmtMoney(valueOf(active)).v : '—'} unit={hasCost ? fmtMoney(valueOf(active)).u : null}
-          sub={hasCost ? `${fmtKr(valueOf(approved))} godkänt` : 'Kräver inköpspris i filen'} />
+        <KpiTile label="Ordervärde" value={hasCost ? fmtMoney(valueOf(counted)).v : '—'} unit={hasCost ? fmtMoney(valueOf(counted)).u : null}
+          sub={hasCost ? `${fmtKr(valueOf(approved))} godkänt${moqHeld.length ? ` · ${fmtKr(valueOf(moqHeld))} MOQ att kontrollera` : ''}` : 'Kräver inköpspris i filen'} />
         <KpiTile label="Leverantörer" value={fmt(suppliers)} sub={`${fmt(active.length)} orderrader`} />
         <KpiTile label="Påskynda" tone={expedite.length ? 'warn' : null} value={fmt(expedite.length)}
           sub="beställda men kommer för sent"
@@ -2736,6 +2703,8 @@ function SettingsTab({ data }) {
     zoneA: { from: '1', to: '3' }, zoneB: { from: '4', to: '7' }, zoneC: { from: '8', to: '12' },
   }));
   const [articleOverrides, setArticleOverrides] = useState(() => loadLS('logitide-articleOverrides', {}));
+  const [articleMoq, setArticleMoq] = useState(() => loadLS('logitide-articleMoq', {}));
+  const [newArt, setNewArt] = useState({ art: '', lt: '', moq: '' });
 
   // Sparstatus per sektion
   const [savedSection, setSavedSection] = useState(null);
@@ -2760,6 +2729,7 @@ function SettingsTab({ data }) {
     saveLS('logitide-supplierSettings', supplierSettings);
     saveLS('logitide-slottingConfig', slottingConfig);
     saveLS('logitide-articleOverrides', articleOverrides);
+    saveLS('logitide-articleMoq', articleMoq);
     setSavedSection(section);
     setTimeout(() => setSavedSection(null), 2000);
   };
@@ -2768,6 +2738,7 @@ function SettingsTab({ data }) {
   const saveAll = () => saveSection('all');
 
   const toggleSection = (key) => setOpen(s => ({ ...s, [key]: !s[key] }));
+  const artKeys = [...new Set([...Object.keys(articleOverrides), ...Object.keys(articleMoq)])].sort();
 
   // ── Stilar ──────────────────────────────────────────────────────────────
   const cardStyle = {
@@ -2896,6 +2867,15 @@ function SettingsTab({ data }) {
                 </select>
                 <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Gäller när filen har månadskolumner. En egen kolumn för förbrukning per dag används alltid som den är. Gäller från nästa analys.</div>
               </div>
+              <div>
+                <label style={labelStyle}>MOQ-varning efter (månader)</label>
+                <input style={inputStyle} type="number" min="1" max="120"
+                  value={globalSettings.moqMaxMonths ?? 12}
+                  onChange={e => setGlobalSettings(s => ({ ...s, moqMaxMonths: parseInt(e.target.value) || 12 }))}
+                  onFocus={e => e.target.style.borderColor = '#6366f1'}
+                  onBlur={e => e.target.style.borderColor = 'var(--border)'} />
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Varnar när MOQ gör att ett köp räcker längre än så. De förslagen räknas inte in i ordervärdet förrän du godkänt dem.</div>
+              </div>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <SectionSaveBtn section="global" />
@@ -3012,14 +2992,14 @@ function SettingsTab({ data }) {
             <span style={{ fontSize: 16 }}>📌</span>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>Artikelspecifika ledtider</span>
-                {Object.keys(articleOverrides).length > 0 && (
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>Ledtid och MOQ per artikel</span>
+                {artKeys.length > 0 && (
                   <span style={{ fontSize: 11, background: '#6366f122', color: '#818cf8', borderRadius: 5, padding: '1px 7px', fontWeight: 600 }}>
-                    {Object.keys(articleOverrides).length} satta
+                    {artKeys.length} satta
                   </span>
                 )}
               </div>
-              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 1 }}>Sätts via artikelpanelen — har högsta prioritet</div>
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 1 }}>Går före leverantör och fil. Gäller från nästa analys.</div>
             </div>
           </div>
           <span style={{ color: 'var(--text3)', fontSize: 16, transition: 'transform 0.2s', transform: open.article ? 'rotate(180deg)' : 'rotate(0deg)' }}>▾</span>
@@ -3027,15 +3007,31 @@ function SettingsTab({ data }) {
 
         {open.article && (
           <div style={{ padding: '16px 20px 20px' }}>
-            {Object.keys(articleOverrides).length === 0 ? (
+            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 8, alignItems: 'end', marginBottom: 14 }}>
+              <div><label style={labelStyle}>Artikelnummer</label>
+                <input style={inputStyle} value={newArt.art} onChange={e => setNewArt(n => ({ ...n, art: e.target.value }))} placeholder="t.ex. 100123" /></div>
+              <div><label style={labelStyle}>Ledtid (dagar)</label>
+                <input style={inputStyle} type="number" min="1" value={newArt.lt} onChange={e => setNewArt(n => ({ ...n, lt: e.target.value }))} placeholder="–" /></div>
+              <div><label style={labelStyle}>MOQ (st)</label>
+                <input style={inputStyle} type="number" min="1" value={newArt.moq} onChange={e => setNewArt(n => ({ ...n, moq: e.target.value }))} placeholder="–" /></div>
+              <button className="lt-btn lt-btn-secondary"
+                disabled={!newArt.art.trim() || !(Number(newArt.lt) > 0 || Number(newArt.moq) > 0)}
+                onClick={() => {
+                  const k = newArt.art.trim();
+                  if (Number(newArt.lt) > 0) setArticleOverrides(s => ({ ...s, [k]: parseInt(newArt.lt) }));
+                  if (Number(newArt.moq) > 0) setArticleMoq(s => ({ ...s, [k]: Number(newArt.moq) }));
+                  setNewArt({ art: '', lt: '', moq: '' });
+                }}>Lägg till</button>
+            </div>
+            {artKeys.length === 0 ? (
               <div style={{ background: 'var(--bg3)', borderRadius: 8, padding: '14px 16px', fontSize: 13, color: 'var(--text3)', border: '1px dashed var(--border)' }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>Inga artikelspecifika ledtider satta ännu</div>
-                <div>Klicka på en artikel i Inköp- eller Översikt-fliken och redigera ledtiden direkt i artikelpanelen.</div>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Inga artikelinställningar ännu</div>
+                <div>Lägg in kundens exakta ledtid eller MOQ här, eller ändra ledtiden direkt i artikelpanelen. Värdena används i nästa analys och märks "din inställning".</div>
               </div>
             ) : (
               <>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-                  {Object.entries(articleOverrides).map(([art, days]) => (
+                  {artKeys.map(art => (
                     <div key={art} style={{
                       display: 'flex', alignItems: 'center', gap: 8,
                       background: '#6366f110', border: '1px solid #6366f133',
@@ -3043,10 +3039,17 @@ function SettingsTab({ data }) {
                     }}>
                       <div>
                         <div style={{ fontSize: 12, fontWeight: 700, color: '#818cf8' }}>{art}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text3)' }}>{days} dagar</div>
+                        <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+                          {[articleOverrides[art] != null ? `${articleOverrides[art]} dagar` : null,
+                            articleMoq[art] != null ? `MOQ ${articleMoq[art]}` : null].filter(Boolean).join(' · ')}
+                        </div>
                       </div>
                       <button
-                        onClick={() => setArticleOverrides(s => { const n = { ...s }; delete n[art]; return n; })}
+                        title="Ta bort"
+                        onClick={() => {
+                          setArticleOverrides(s => { const n = { ...s }; delete n[art]; return n; });
+                          setArticleMoq(s => { const n = { ...s }; delete n[art]; return n; });
+                        }}
                         style={{ background: 'none', border: 'none', color: '#ef444488', cursor: 'pointer', fontSize: 16, padding: 0, lineHeight: 1, marginLeft: 4 }}>
                         ×
                       </button>
@@ -3055,7 +3058,7 @@ function SettingsTab({ data }) {
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <button
-                    onClick={() => setArticleOverrides({})}
+                    onClick={() => { setArticleOverrides({}); setArticleMoq({}); }}
                     style={{ fontSize: 12, color: '#ef4444', background: 'none', border: '1px solid #ef444433', borderRadius: 6, padding: '5px 12px', cursor: 'pointer' }}>
                     Rensa alla
                   </button>
@@ -3199,7 +3202,8 @@ const fmtMoney = (n) => {
 // ─── Uträkning och säkerhet per artikel (motor v2.11) ─────────────────────
 const nf = (n, d = 1) => (n == null || Number.isNaN(Number(n)) ? '—'
   : Number(n).toLocaleString('sv-SE', { maximumFractionDigits: d }));
-const LT_SOURCE = { fil: 'från filen', 'leverantör': 'från leverantörsinställningen', standard: 'standardvärde – saknas i filen' };
+const LT_SOURCE = { fil: 'från filen', 'leverantör': 'din inställning för leverantören', artikel: 'din inställning för artikeln', standard: 'standardvärde – saknas i filen' };
+const MOQ_SOURCE = { fil: 'från filen', artikel: 'din inställning för artikeln', standard: 'saknas i filen' };
 const STATUS_SV = { CRITICAL: 'Kritisk', WATCH: 'Bevaka', OK: 'OK', OVERSTOCK: 'Överlager', DEAD_STOCK: 'Dött lager' };
 const CONF_LABEL = { 'HÖG': 'Hög', MEDEL: 'Medel', 'LÅG': 'Låg' };
 const CONF_TONE = { 'HÖG': 'good', MEDEL: 'warn', 'LÅG': 'crit' };
@@ -3245,7 +3249,8 @@ function CalcBreakdown({ a, cycleDays = 30 }) {
     { k: 'Säkerhetslager', v: `${nf(ss)} st`,
       s: [`${nf(a.safety_stock_days)} dagars förbrukning · servicenivåmål ${nf(a.service_target_pct)} %${a.service_target_source === 'inställning' ? ' (din inställning)' : ''}`,
           a.demand_cv_used != null ? `variation ${nf(a.demand_cv_used, 2)}${a.demand_cv_source === 'antagen' ? ' (antagen – historik saknas)' : ''}` : null,
-          a.lead_time_std_source === 'antagen' ? 'ledtidsvariation antagen 10 %' : null].filter(Boolean).join(' · ') },
+          a.lead_time_std_source === 'antagen' ? 'ledtidsvariation antagen 10 %' : null,
+          a.safety_stock_erp != null ? `affärssystemet har ${nf(a.safety_stock_erp, 0)} st` : null].filter(Boolean).join(' · ') },
     { k: 'Beställningspunkt', v: `${nf(rop)} st`, s: `${nf(d, dd)} × ${nf(lt, 0)} + ${nf(ss)}`, strong: true },
     { k: 'Lagerposition', v: `${nf(pos, 0)} st`,
       s: a.ordered_qty > 0 ? `saldo ${nf(a.stock, 0)} + beställt ${nf(a.ordered_qty, 0)}` : 'saldo, inget beställt' },
@@ -3253,7 +3258,7 @@ function CalcBreakdown({ a, cycleDays = 30 }) {
   if (a.order_qty > 0) {
     rows.push({ k: 'Beställ upp till', v: `${nf(upto)} st`, s: `beställningspunkt + ${cycleDays} dagars förbrukning` });
     rows.push({ k: 'Förslag', v: `${nf(a.order_qty, 0)} st`, strong: true,
-      s: `${nf(upto)} − ${nf(pos, 0)} = ${nf(Math.max(0, upto - pos))}, ${moq > 1 ? `avrundat uppåt till hela ${nf(moq, 0)}-tal` : 'avrundat uppåt'}` });
+      s: `${nf(upto)} − ${nf(pos, 0)} = ${nf(Math.max(0, upto - pos))}, ${moq > 1 ? `avrundat uppåt till hela ${nf(moq, 0)}-tal (MOQ ${MOQ_SOURCE[a.moq_source] || 'från filen'})` : 'avrundat uppåt'}` });
   }
   let rule;
   if (a.order_qty > 0 && a.moq_warning) rule = `MOQ ${nf(moq, 0)} st gör att lagret räcker ${fmtDuration(a.moq_warning_days)}. Kontrollera med leverantören om mindre antal går, eller om artikeln ska beställas mot order.`;
@@ -3708,7 +3713,7 @@ function OverviewTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider, o
         facts.critA > 0 ? `${fmt(facts.critA)} är A-artiklar` : null,
       ].filter(Boolean).join(' och ') + (facts.outOfStock || facts.critA ? '. ' : '') +
         (hasCost && summary.total_risk_sek > 0 ? `Förbrukning för ${fmtKr(summary.total_risk_sek)} hinner inte täckas om inget görs. ` : '') +
-        (hasCost && summary.total_order_value_sek > 0 ? `Inköpsförslaget: ${fmt(summary.articles_to_order)} artiklar för ${fmtKr(summary.total_order_value_sek)}${summary.moq_warning_value_sek > 0 ? `, varav ${fmtKr(summary.moq_warning_value_sek)} styrs av MOQ och bör kontrolleras` : ''}.` : 'Se inköpsförslaget för kvantiteter.'),
+        (hasCost && summary.total_order_value_sek > 0 ? `Inköpsförslaget: ${fmt(summary.articles_to_order)} artiklar för ${fmtKr(summary.total_order_value_sek - (summary.moq_warning_value_sek || 0))}${summary.moq_warning_value_sek > 0 ? `. Dessutom ${fmt(summary.moq_excess_count)} förslag för ${fmtKr(summary.moq_warning_value_sek)} som blir stora på grund av MOQ och väntar på din kontroll` : ''}.` : 'Se inköpsförslaget för kvantiteter.'),
       cta: 'Öppna inköpslistan', tab: 'purchasing',
     };
   } else if (summary.articles_to_order > 0) {
@@ -3747,7 +3752,7 @@ function OverviewTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider, o
           onClick={() => onNavigate('purchasing')}
           tooltip={"Kritisk = slut i lager, tar slut innan inkommande leverans, eller saldo + inkommande räcker kortare än ledtiden.\nBevaka = lagerpositionen har nått beställningspunkten, eller täcktiden är under 2× (A), 1,5× (B), 1,2× (C) ledtiden."} />
         <KpiTile label="Att beställa" tone="warn" value={fmt(summary.articles_to_order)}
-          sub={hasCost ? `Ordervärde ${fmtKr(summary.total_order_value_sek)}` : 'Lägg till inköpspris för ordervärde'}
+          sub={hasCost ? `Ordervärde ${fmtKr(summary.total_order_value_sek - (summary.moq_warning_value_sek || 0))}${summary.moq_warning_value_sek > 0 ? ` + ${fmtKr(summary.moq_warning_value_sek)} MOQ att kontrollera` : ''}` : 'Lägg till inköpspris för ordervärde'}
           onClick={() => onNavigate('purchasing')}
           tooltip={"Lagerpositionen (saldo + alla öppna order) är nere på beställningspunkten: förbrukning × ledtid + säkerhetslager.\nKvantiteten fyller upp till beställningspunkten + 30 dagars förbrukning, avrundat uppåt till MOQ."} />
         <KpiTile label="Bundet kapital" value={hasCost ? cap.v : null} unit={hasCost ? cap.u : null}
@@ -3893,6 +3898,10 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
 
   const handleLedtidChange = (articleId, newDays) => {
     setLedtidOverrides(prev => ({ ...prev, [articleId]: newDays }));
+    try {
+      const saved = JSON.parse(localStorage.getItem('logitide-articleOverrides') || '{}');
+      localStorage.setItem('logitide-articleOverrides', JSON.stringify({ ...saved, [articleId]: newDays }));
+    } catch {}
   };
   const handleResetLedtider = () => {
     if (window.confirm('Återställ alla manuella ledtider till originalvärden?')) setLedtidOverrides({});
@@ -3971,6 +3980,7 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
               {sourceName && <span className="lt-mono" title={sourceName}>{sourceName}</span>}
               <span className="lt-num">{fmt(summary?.total_articles)} artiklar</span>
               {summary?.analysis_timestamp && <span>Analyserad {summary.analysis_timestamp}</span>}
+              {summary?.settings_applied?.length > 0 && <span className="lt-warn-text" title={summary.settings_applied.join('\n')}>Dina inställningar används ({summary.settings_applied.length})</span>}
               {summary?.demand_basis && <span title="Så räknas förbrukningen. Ändras under Inställningar.">Förbrukning: {summary.demand_basis.charAt(0).toLowerCase() + summary.demand_basis.slice(1)}</span>}
             </div>
           </div>
@@ -4094,6 +4104,13 @@ function collectSettingsInto(form) {
     const gs = JSON.parse(localStorage.getItem('logitide-globalSettings') || '{}');
     if (gs.defaultLeadTime) form.append('global_lead_time', String(gs.defaultLeadTime));
     form.append('demand_method', gs.demandMethod === 'trend' ? 'trend' : 'snitt');
+    if (gs.moqMaxMonths) form.append('moq_max_months', String(gs.moqMaxMonths));
+    // Artikel i Inställningar går före leverantör och fil (ledtid och MOQ)
+    const lt = JSON.parse(localStorage.getItem('logitide-articleOverrides') || '{}');
+    const mq = JSON.parse(localStorage.getItem('logitide-articleMoq') || '{}');
+    const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, Number(v)]));
+    if (Object.keys(clean(lt)).length || Object.keys(clean(mq)).length)
+      form.append('article_overrides', JSON.stringify({ lead_time: clean(lt), moq: clean(mq) }));
     const sl = { A: gs.serviceLevelA, B: gs.serviceLevelB, C: gs.serviceLevelC };
     if (Object.values(sl).some(v => v != null && v !== '')) form.append('service_levels', JSON.stringify(sl));
   } catch {}
