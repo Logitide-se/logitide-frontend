@@ -1353,3 +1353,9 @@ body { font-family: var(--font); letter-spacing: -0.005em; -webkit-font-smoothin
 .lt-abconly-note { margin: 0; padding: 12px 20px 16px; border-top: 1px solid var(--border); }
 .lt-abconly tr.is-open td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .lt-table th.num, .lt-table td.num { text-align: right; }
+
+/* Kundval (2026-12-12) */
+.lt-customer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 0 auto 18px; font-size: 13px; }
+.lt-customer .lt-select, .lt-customer .lt-input { height: 32px; min-width: 220px; width: auto; }
+.lt-customer .lt-hint { flex-basis: 100%; text-align: center; }
+.lt-customer.is-compact { justify-content: flex-start; margin: 0; }
