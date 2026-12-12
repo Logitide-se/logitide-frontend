@@ -251,6 +251,20 @@ function moqMinSekSetting() {
   } catch { return 5000; }
 }
 
+// Inköpsförslaget delas i två: att beställa nu, och MOQ-förslag som väntar på kontroll.
+// Samma antal och kr i alla vyer (servern avrundar en gång; äldre analyser räknas här).
+function ordersOk(s) {
+  if (!s) return 0;
+  return s.articles_to_order_ok ?? Math.max(0, (s.articles_to_order || 0) - (s.moq_excess_count || 0));
+}
+function orderValueOk(s) {
+  if (!s) return 0;
+  return s.order_value_ok_sek ?? ((s.total_order_value_sek || 0) - (s.moq_warning_value_sek || 0));
+}
+function moqHeldCount(s) {
+  return s?.moq_warning_value_sek > 0 || s?.moq_excess_count > 0 ? (s.moq_excess_count || 0) : 0;
+}
+
 function recalcArticle(a, newLeadTime) {
   // Saldo eller förbrukning saknas i filen: ingen status eller inköpsförslag går att räkna
   if (a.status === 'NO_DATA') return { ...a, lead_time_days: newLeadTime };
@@ -1830,7 +1844,7 @@ function PurchasingTab({ data }) {
   } else {
     brief = {
       tone: lateCount ? 'crit' : 'warn',
-      title: `${fmt(active.length)} artiklar ska beställas${hasCost ? ` för ${fmtKr(valueOf(counted))}` : ''}`,
+      title: `${fmt(counted.length)} artiklar ska beställas${hasCost ? ` för ${fmtKr(valueOf(counted))}` : ''}${moqHeld.length ? ` + ${fmt(moqHeld.length)} MOQ att kontrollera` : ''}`,
       text: [
         lateCount ? `${fmt(lateCount)} är redan för sent: de hinner ta slut innan en ny leverans kommer${hasCost && lateRisk ? ` (${fmtKr(lateRisk)} i risk)` : ''}` : null,
         todayCount - lateCount > 0 ? `${fmt(todayCount - lateCount)} till har sista beställningsdag idag` : null,
@@ -2289,8 +2303,8 @@ function CapitalTab({ data }) {
     <div className="tab-content">
       <div className="kpi-grid-3">
         <KpiCard label="BUNDET KAPITAL" value={fmtKr(summary.total_stock_value_sek)} sub={`varav ${fmtKr(summary.overstock_value_sek)} överlager`} color="#a855f7" />
-        <KpiCard label="INKÖPSBEHOV" value={fmtKr(summary.total_order_value_sek - (summary.moq_warning_value_sek || 0))}
-          sub={`${fmt(summary.articles_to_order - (summary.moq_excess_count || 0))} artiklar${summary.moq_warning_value_sek > 0 ? ` + ${fmtKr(summary.moq_warning_value_sek)} MOQ att kontrollera` : ''}`} color="#3b82f6" />
+        <KpiCard label="INKÖPSBEHOV" value={fmtKr(orderValueOk(summary))}
+          sub={`${fmt(ordersOk(summary))} artiklar${moqHeldCount(summary) > 0 ? ` + ${fmt(moqHeldCount(summary))} MOQ att kontrollera (${fmtKr(summary.moq_warning_value_sek)})` : ''}`} color="#3b82f6" />
         <KpiCard label="DÖTT LAGER" value={`${fmt(summary.dead_stock)} art.`} sub={fmtKr(summary.dead_stock_value_sek)} color="#6b7280" />
       </div>
       <div className="capital-tabs">
@@ -4006,11 +4020,11 @@ function OverviewTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider, o
         facts.critA > 0 ? `${fmt(facts.critA)} är A-artiklar` : null,
       ].filter(Boolean).join(' och ') + (facts.outOfStock || facts.critA ? '. ' : '') +
         (hasCost && summary.total_risk_sek > 0 ? `Förbrukning för ${fmtKr(summary.total_risk_sek)} hinner inte täckas om inget görs. ` : '') +
-        (hasCost && summary.total_order_value_sek > 0 ? `Inköpsförslaget: ${fmt(summary.articles_to_order - (summary.moq_excess_count || 0))} artiklar för ${fmtKr(summary.total_order_value_sek - (summary.moq_warning_value_sek || 0))}${summary.moq_warning_value_sek > 0 ? `. Dessutom ${fmt(summary.moq_excess_count)} förslag för ${fmtKr(summary.moq_warning_value_sek)} som blir stora på grund av MOQ och väntar på din kontroll` : ''}.` : 'Se inköpsförslaget för kvantiteter.'),
+        (hasCost && summary.total_order_value_sek > 0 ? `Inköpsförslaget: ${fmt(ordersOk(summary))} artiklar för ${fmtKr(orderValueOk(summary))}${moqHeldCount(summary) > 0 ? `. Dessutom ${fmt(summary.moq_excess_count)} förslag för ${fmtKr(summary.moq_warning_value_sek)} som blir stora på grund av MOQ och väntar på din kontroll` : ''}.` : 'Se inköpsförslaget för kvantiteter.'),
       cta: 'Öppna inköpslistan', tab: 'purchasing',
     };
   } else if (summary.articles_to_order > 0) {
-    brief = { tone: 'warn', title: `${fmt(summary.articles_to_order)} artiklar bör beställas snart`,
+    brief = { tone: 'warn', title: `${fmt(ordersOk(summary))} artiklar bör beställas snart${moqHeldCount(summary) > 0 ? ` + ${fmt(moqHeldCount(summary))} MOQ att kontrollera` : ''}`,
       text: 'Ingen akut brist, men lagerpositionen har nått beställningspunkten för dessa artiklar.', cta: 'Öppna inköpslistan', tab: 'purchasing' };
   } else {
     brief = { tone: 'good', title: 'Lagret är i balans', text: `${fmt(summary.total_articles)} artiklar utan akut brist.`, cta: null };
@@ -4044,8 +4058,8 @@ function OverviewTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider, o
           sub={`${fmt(summary.watch)} bevakas${facts.outOfStock ? ` · ${fmt(facts.outOfStock)} slut i lager` : ''}`}
           onClick={() => onNavigate('purchasing')}
           tooltip={"Kritisk = slut i lager, tar slut innan inkommande leverans, eller saldo + inkommande räcker kortare än ledtiden.\nBevaka = lagerpositionen har nått beställningspunkten, eller täcktiden är under 2× (A), 1,5× (B), 1,2× (C) ledtiden."} />
-        <KpiTile label="Att beställa" tone="warn" value={fmt(summary.articles_to_order)}
-          sub={hasCost ? `Ordervärde ${fmtKr(summary.total_order_value_sek - (summary.moq_warning_value_sek || 0))}${summary.moq_warning_value_sek > 0 ? ` + ${fmtKr(summary.moq_warning_value_sek)} MOQ att kontrollera` : ''}` : 'Lägg till inköpspris för ordervärde'}
+        <KpiTile label="Att beställa" tone="warn" value={moqHeldCount(summary) > 0 ? `${fmt(ordersOk(summary))} + ${fmt(moqHeldCount(summary))}` : fmt(ordersOk(summary))}
+          sub={hasCost ? `Ordervärde ${fmtKr(orderValueOk(summary))}${moqHeldCount(summary) > 0 ? ` + ${fmt(moqHeldCount(summary))} MOQ att kontrollera (${fmtKr(summary.moq_warning_value_sek)})` : ''}` : (moqHeldCount(summary) > 0 ? `+ ${fmt(moqHeldCount(summary))} MOQ att kontrollera` : 'Lägg till inköpspris för ordervärde')}
           onClick={() => onNavigate('purchasing')}
           tooltip={"Lagerpositionen (saldo + alla öppna order) är nere på beställningspunkten: förbrukning × ledtid + säkerhetslager.\nKvantiteten fyller upp till beställningspunkten + 30 dagars förbrukning, avrundat uppåt till MOQ."} />
         <KpiTile label="Bundet kapital" value={hasCost ? cap.v : null} unit={hasCost ? cap.u : null}
@@ -4220,7 +4234,7 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
   const tabs = [
     { id: 'overview', label: 'Översikt' },
     { id: 'abcxyz', label: 'ABC/XYZ' },
-    { id: 'purchasing', label: 'Inköp', badge: summary?.articles_to_order, tone: summary?.critical > 0 ? 'crit' : '' },
+    { id: 'purchasing', label: 'Inköp', badge: ordersOk(summary), tone: summary?.critical > 0 ? 'crit' : '' },
     { id: 'slotting', label: 'Slotting', badge: summary?.has_location_data ? (summary?.moves_top_closer ?? summary?.articles_to_move) : null },
     { id: 'capital', label: 'Kapital', badge: summary?.has_cost_data ? ((summary?.dead_stock || 0) + (summary?.overstock || 0)) : null },
     ...(auth ? [{ id: 'history', label: 'Historik' }] : []),
@@ -4230,7 +4244,8 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
   const meta = effectiveData?.import_meta;
   const sourceName = meta?.filenames?.length ? (meta.filenames.length === 1 ? meta.filenames[0] : `${meta.filenames[0]} + ${meta.filenames.length - 1}`) : null;
   const dashCustomer = useCustomer();
-  const customerName = dashCustomer?.id && (data?.customer_id == null || data.customer_id === dashCustomer.id) && data?.customer_id ? dashCustomer.name : null;
+  // Analysen väljer sin kund när den öppnas, så vald kund = analysens kund
+  const customerName = dashCustomer?.id ? dashCustomer.name : null;
 
   return (
     <div className="lt-dash">
@@ -4273,7 +4288,9 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
           <div style={{ minWidth: 0 }}>
             <h1>{current?.label}</h1>
             <div className="lt-main-meta">
-              {customerName && <span className="lt-chip" title="Analysen hör till kunden. Inställningar och beslut gäller kunden.">{customerName}</span>}
+              {customerName
+                ? <span className="lt-chip lt-chip-customer" title="Analysen hör till kunden. Inställningar, beslut och historik gäller kunden.">Kund: <b>{customerName}</b></span>
+                : <span className="lt-chip lt-chip-warn" title="Analysen är inte sparad på någon kund. Välj kund under Ny analys innan du laddar upp kundens fil.">Ingen kund vald (test)</span>}
               {sourceName && <span className="lt-mono" title={sourceName}>{sourceName}</span>}
               <span className="lt-num">{fmt(summary?.total_articles)} artiklar</span>
               {summary?.analysis_timestamp && <span>Analyserad {summary.analysis_timestamp}</span>}
@@ -4286,7 +4303,7 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
               <button className="lt-chip lt-chip-err lt-chip-btn" onClick={() => go('purchasing')}><span className="dot" />{summary.critical} kritiska</button>
             )}
             {summary?.articles_to_order > 0 && (
-              <button className="lt-chip lt-chip-warn lt-chip-btn" onClick={() => go('purchasing')}>{summary.articles_to_order} att beställa</button>
+              <button className="lt-chip lt-chip-warn lt-chip-btn" onClick={() => go('purchasing')}>{fmt(ordersOk(summary))} att beställa{moqHeldCount(summary) > 0 ? ` + ${fmt(moqHeldCount(summary))} MOQ` : ''}</button>
             )}
             {summary?.overstock > 0 && summary?.has_cost_data && (
               <button className="lt-chip lt-chip-btn" onClick={() => go('capital')}>{summary.overstock} överlager</button>
@@ -5455,8 +5472,12 @@ function ComparePanel({ idA, idB, token, labelA, labelB, onClose }) {
 // ─── HISTORY TAB ──────────────────────────────────────────────────────────
 function HistoryTab({ token, onLoadAnalysis }) {
   const customer = useCustomer();
-  const [scope, setScope] = useState(customer?.id ? 'customer' : 'all');
+  // Visa: vald kund (standard), "Utan kund" (test och gamla analyser) eller alla
+  const [scope, setScope] = useState(customer?.id ? 'customer' : 'none');
+  useEffect(() => { setScope(customer?.id ? 'customer' : 'none'); }, [customer?.id]);
   const byCustomer = scope === 'customer' && !!customer?.id;
+  const noCustomer = scope === 'none' || (scope === 'customer' && !customer?.id);
+  const scopeQuery = byCustomer ? `?customer_id=${customer.id}` : noCustomer ? '?customer_id=none' : '';
   const [history, setHistory] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState(null);
@@ -5467,28 +5488,33 @@ function HistoryTab({ token, onLoadAnalysis }) {
 
   useEffect(() => {
     setLoading(true);
-    fetch(`${API_URL}/history${byCustomer ? `?customer_id=${customer.id}` : ''}`, {
+    fetch(`${API_URL}/history${scopeQuery}`, {
       headers: { Authorization: `Bearer ${token}` }
     })
       .then(r => r.json())
       .then(d => setHistory(d.analyses || []))
       .catch(() => setHistory([]))
       .finally(() => setLoading(false));
-  }, [token, byCustomer, customer?.id]);
+  }, [token, scopeQuery]);
 
-  const scopeBar = customer?.id ? (
-    <div className="lt-seg" role="group" aria-label="Visa historik för" style={{ marginBottom: 16 }}>
-      <button className={byCustomer ? 'is-active' : ''} onClick={() => setScope('customer')}>{customer.name}</button>
-      <button className={!byCustomer ? 'is-active' : ''} onClick={() => setScope('all')}>Alla kunder</button>
+  const scopeBar = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
+      <div className="lt-seg" role="group" aria-label="Visa historik för">
+        {customer?.id && <button className={byCustomer ? 'is-active' : ''} onClick={() => setScope('customer')}>{customer.name}</button>}
+        <button className={noCustomer ? 'is-active' : ''} onClick={() => setScope('none')}>Utan kund</button>
+        <button className={scope === 'all' ? 'is-active' : ''} onClick={() => setScope('all')}>Alla</button>
+      </div>
+      {noCustomer && <span className="lt-hint">Test och äldre analyser som inte hör till någon kund. Välj kund under Ny analys så sparas analyserna på kunden.</span>}
     </div>
-  ) : null;
+  );
 
   const handleClearHistory = async () => {
     if (!window.confirm(byCustomer ? `Ta bort all historik för ${customer.name}? Detta kan inte ångras.`
+      : noCustomer ? 'Ta bort alla analyser utan kund? Kundernas analyser ligger kvar. Detta kan inte ångras.'
       : 'Nollställ all historik för alla kunder? Detta kan inte ångras.')) return;
     setClearing(true);
     try {
-      await fetch(`${API_URL}/history${byCustomer ? `?customer_id=${customer.id}` : ''}`, {
+      await fetch(`${API_URL}/history${scopeQuery}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -5528,7 +5554,7 @@ function HistoryTab({ token, onLoadAnalysis }) {
   if (!history || !history.length) return (
     <div className="tab-content">
       {scopeBar}
-      <p style={{ color: '#94a3b8' }}>{byCustomer ? `Ingen historik för ${customer.name} ännu — analyser som körs med kunden vald sparas här.` : 'Ingen historik ännu — kör din första analys så sparas den här automatiskt.'}</p>
+      <p style={{ color: '#94a3b8' }}>{byCustomer ? `Ingen historik för ${customer.name} ännu — analyser som körs med kunden vald sparas här.` : noCustomer ? 'Inga analyser utan kund.' : 'Ingen historik ännu — kör din första analys så sparas den här automatiskt.'}</p>
     </div>
   );
 
@@ -5717,7 +5743,7 @@ function HistoryTab({ token, onLoadAnalysis }) {
                     {fmtDate(h.created_at)}
                     {i === 0 && <span style={{ marginLeft: 6, fontSize: 10, background: '#6366f1', color: '#fff', borderRadius: 4, padding: '1px 5px' }}>SENASTE</span>}
                   </td>
-                  <td style={{ padding: '10px 12px', color: 'var(--text)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={h.filename || ''}>{h.filename || '—'}{!byCustomer && h.customer_name ? <span className="lt-chip" style={{ marginLeft: 6 }}>{h.customer_name}</span> : null}</td>
+                  <td style={{ padding: '10px 12px', color: 'var(--text)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={h.filename || ''}>{h.filename || '—'}{scope === 'all' && h.customer_name ? <span className="lt-chip" style={{ marginLeft: 6 }}>{h.customer_name}</span> : null}</td>
                   <td style={{ padding: '10px 12px', color: 'var(--text)' }}>{fmt(h.summary?.total_articles)}</td>
                   <td style={{ padding: '10px 12px', color: h.summary?.critical > 0 ? '#ef4444' : '#22c55e', fontWeight: 600 }}>{h.summary?.critical ?? '—'}</td>
                   <td style={{ padding: '10px 12px', color: (h.summary?.a_service_level_pct ?? 0) >= 95 ? '#22c55e' : (h.summary?.a_service_level_pct ?? 0) >= 85 ? '#f97316' : '#ef4444', fontWeight: 600 }}>{h.summary?.a_service_level_pct ?? '—'}%</td>

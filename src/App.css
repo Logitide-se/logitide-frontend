@@ -682,6 +682,8 @@ body { font-family: var(--font); letter-spacing: -0.005em; -webkit-font-smoothin
 .lt-chip .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .lt-chip-ok     { color: var(--green);  background: var(--green-soft);  border-color: transparent; }
 .lt-chip-warn   { color: var(--orange); background: var(--orange-soft); border-color: transparent; }
+.lt-chip-customer { color: var(--text); background: var(--accent-soft); border-color: transparent; }
+.lt-chip-customer b { font-weight: 600; margin-left: 3px; }
 .lt-chip-err    { color: var(--red);    background: var(--red-soft);    border-color: transparent; }
 .lt-chip-ai     { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 .lt-chip-muted  { color: var(--text3); }
