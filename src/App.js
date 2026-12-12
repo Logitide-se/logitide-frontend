@@ -1428,6 +1428,8 @@ function UploadPage({ onAnalysis, auth, onLogout, theme, onToggleTheme }) {
 function ArticleTable({ articles, showExplanation = true, hasCost = true, hasLoc = true, onLedtidChange, ledtidOverrides = {}, onResetLedtider }) {
   const [filter, setFilter] = useState('Alla');
   const [abcFilter, setAbcFilter] = useState('Alla');
+  const [groupFilter, setGroupFilter] = useState('');
+  const groups = React.useMemo(() => [...new Set((articles || []).map(a => a.product_group).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'sv')), [articles]);
   const [search, setSearch] = useState('');
   const [editingLedtid, setEditingLedtid] = useState(null); // article id
   const [editVal, setEditVal] = useState('');
@@ -1456,7 +1458,7 @@ function ArticleTable({ articles, showExplanation = true, hasCost = true, hasLoc
       (filter === 'ÖVERLAGER' && a.status === 'OVERSTOCK') ||
       (filter === 'DÖTT LAGER' && a.status === 'DEAD_STOCK') ||
       (filter === 'SAKNAR DATA' && (a.status === 'NO_DATA' || (a.data_flags || []).length > 0));
-    const matchAbc = abcFilter === 'Alla' || a.abc === abcFilter;
+    const matchAbc = (abcFilter === 'Alla' || a.abc === abcFilter) && (!groupFilter || a.product_group === groupFilter);
     const matchSearch = !search || a.name?.toLowerCase().includes(search.toLowerCase()) || a.article?.toLowerCase().includes(search.toLowerCase());
     return matchStatus && matchAbc && matchSearch;
   }) || [];
@@ -1479,6 +1481,13 @@ function ArticleTable({ articles, showExplanation = true, hasCost = true, hasLoc
           {abcFilters.map(f => (
             <button key={f} className={`filter-btn ${abcFilter === f ? 'active' : ''}`} onClick={() => { setAbcFilter(f); setSelectedArticle(null); }}>{f}</button>
           ))}
+          {groups.length > 1 && (
+            <select className="lt-select" style={{ marginLeft: 8, height: 30, width: 'auto' }} value={groupFilter} aria-label="Varugrupp"
+              onChange={e => { setGroupFilter(e.target.value); setSelectedArticle(null); }}>
+              <option value="">Alla varugrupper</option>
+              {groups.map(g => <option key={g} value={g}>{g}</option>)}
+            </select>
+          )}
         </div>
         {onResetLedtider && (
           <button onClick={onResetLedtider} style={{
@@ -2104,6 +2113,11 @@ function SlottingTab({ data }) {
         )}
       </section>
 
+      {summary.slot_unit_measured_count > 0 && (
+        <p className="lt-hint" style={{ margin: '0 0 12px' }}>
+          {fmt(summary.slot_unit_measured_count)} artiklar har enhet som liter, meter eller kg. Förbrukningen säger inte hur ofta de plockas, så de har ingen plockklass och flyttas inte. Placera dem efter bedömning.
+        </p>
+      )}
       <div className="lt-kpi-row">
         {['A', 'B', 'C', 'D'].map(c => (
           <KpiTile key={c} label={`Plockklass ${c}`} value={fmt(counts[c] || 0)}
@@ -3043,6 +3057,18 @@ function SettingsTab({ data }) {
                 <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Gäller när filen har månadskolumner. En egen kolumn för förbrukning per dag används alltid som den är. Gäller från nästa analys.</div>
               </div>
               <div>
+                <label style={labelStyle}>Förbrukning från årskolumner</label>
+                <select style={inputStyle}
+                  value={['latest', 'average', 'forecast'].includes(globalSettings.demandBasis) ? globalSettings.demandBasis : 'auto'}
+                  onChange={e => setGlobalSettings(s => ({ ...s, demandBasis: e.target.value }))}>
+                  <option value="auto">Automatiskt: senaste året, men åren före om det ser fel ut (rekommenderas)</option>
+                  <option value="latest">Alltid senaste året</option>
+                  <option value="average">Snitt av alla år</option>
+                  <option value="forecast">Affärssystemets prognos</option>
+                </select>
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Gäller när filen har förbrukning per år, till exempel "Förbrukat 2024". Om senaste året är mer än 3 gånger året före för de flesta artiklar räknar appen automatiskt på åren före och säger det i Datakontrollen.</div>
+              </div>
+              <div>
                 <label style={labelStyle}>MOQ-varning efter (månader)</label>
                 <input style={inputStyle} type="number" min="1" max="120"
                   value={globalSettings.moqMaxMonths ?? 12}
@@ -3516,12 +3542,14 @@ function ArticleDetailPanel({ article, onClose, onLedtidChange, ledtidOverride }
   const tone = { CRITICAL: 'crit', WATCH: 'warn', OVERSTOCK: 'over', DEAD_STOCK: 'dead', NO_DATA: 'nodata' }[a.status] || 'good';
   const eta = a.eta_date && !['NaT', 'nat', 'null', 'None', 'undefined', ''].includes(String(a.eta_date).trim()) ? String(a.eta_date).slice(0, 10) : null;
   const kv = [
-    ['Saldo', a.stock_missing ? 'saknas i filen' : `${fmt(a.stock)} st`],
-    ['Beställt', a.ordered_qty > 0 ? `${fmt(a.ordered_qty)} st${eta ? ` · ${eta}` : ''}${a.order_late ? ' · försenad' : ''}` : '—'],
+    ['Saldo', a.stock_missing ? 'saknas i filen' : `${fmt(a.stock)} ${a.unit || 'st'}`],
+    ['Beställt', a.ordered_qty > 0 ? `${fmt(a.ordered_qty)} ${a.unit || 'st'}${a.production_qty > 0 ? ` (varav ${fmt(a.production_qty)} i produktion)` : ''}${eta ? ` · ${eta}` : ''}${a.order_late ? ' · försenad' : ''}` : '—'],
     ['Förbrukning', a.demand_missing ? 'saknas i filen' : (hasDemand ? fmtRate(a.demand_per_day) : '—')],
     ['Inköpspris', a.cost > 0 ? `${nf(a.cost, 2)} kr` : (a.cost_missing ? 'saknas i filen' : '—')],
     ['Lagervärde', a.cost > 0 ? fmtKr(a.stock_value ?? a.stock * a.cost) : '—'],
     ['Plats', a.loc_original && a.loc_original !== 'nan' ? `${a.loc_original}${a.suggest_move ? ` → zon ${a.recommended_zone}` : ''}` : (a.loc || '—')],
+    ...(a.product_group ? [['Varugrupp', a.product_group]] : []),
+    ...(a.last_receipt_date ? [['Senaste inleverans', String(a.last_receipt_date).slice(0, 10)]] : []),
   ];
 
   return (
@@ -4322,6 +4350,7 @@ function collectSettingsInto(form) {
     const gs = JSON.parse(localStorage.getItem(ck('logitide-globalSettings')) || '{}');
     if (gs.defaultLeadTime) form.append('global_lead_time', String(gs.defaultLeadTime));
     form.append('demand_method', gs.demandMethod === 'trend' ? 'trend' : 'snitt');
+    if (['latest', 'average', 'forecast'].includes(gs.demandBasis)) form.append('demand_basis', gs.demandBasis);
     if (gs.moqMaxMonths) form.append('moq_max_months', String(gs.moqMaxMonths));
     // Artikel i Inställningar går före leverantör och fil (ledtid och MOQ)
     const lt = JSON.parse(localStorage.getItem(ck('logitide-articleOverrides')) || '{}');
