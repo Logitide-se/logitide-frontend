@@ -2780,7 +2780,12 @@ async function openPDFReport() {
         res = await fetch(`${API_URL}/monthly-report-from-json`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(window._lastAnalysisData)
+          // Rapporten får kundens egna mål för riktvisaren och kundens namn, så att den visar samma som appen
+          body: JSON.stringify({
+            ...window._lastAnalysisData,
+            health_targets: healthTargets(window._lastAnalysisData?.summary),
+            customer_name: currentCustomer()?.name || null,
+          })
         });
       } catch (networkErr) {
         alert('Kunde inte nå servern. Kontrollera din internetanslutning och försök igen.');
