@@ -27,6 +27,157 @@ const AUTH_EXPIRED_EVENT = 'logitide-auth-expired';
   };
 })();
 
+// ─── KUNDER ───────────────────────────────────────────────────────────────
+// Varje kund har egna inställningar (ledtider, MOQ, servicenivåer, zoner), egen historik och
+// egna beslut (godkända/avfärdade inköp, avbockade flyttar). De sparas i webbläsaren per kund
+// och på servern, så att de finns kvar vid nästa uppladdning och på andra datorer.
+const CUSTOMER_KEY = 'logitide-customer';
+const CUSTOMER_EVENT = 'logitide-customer-changed';
+const SETTINGS_KEYS = ['logitide-globalSettings', 'logitide-supplierSettings', 'logitide-slottingConfig',
+  'logitide-articleOverrides', 'logitide-articleMoq'];
+function currentCustomer() {
+  try { return JSON.parse(localStorage.getItem(CUSTOMER_KEY) || 'null'); } catch { return null; }
+}
+// Nyckel i webbläsaren för vald kund ("logitide-articleMoq|kund-3"). Utan kund: samma som förut.
+function ck(key, c = currentCustomer()) { return c?.id ? `${key}|kund-${c.id}` : key; }
+function lsGetJSON(key, def) {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch { return def; }
+}
+function lsSetJSON(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch {} }
+
+async function selectCustomer(c) {
+  if (!c?.id) {
+    try { localStorage.removeItem(CUSTOMER_KEY); } catch {}
+    window.dispatchEvent(new Event(CUSTOMER_EVENT));
+    return null;
+  }
+  let chosen = { id: c.id, name: c.name || `Kund ${c.id}` };
+  try {
+    const res = await fetch(`${API_URL}/customers/${c.id}/state`);
+    if (res.ok) {
+      const st = await res.json();
+      chosen = { id: st.id, name: st.name };
+      // Servern är facit: skriv kundens inställningar och beslut till webbläsaren
+      SETTINGS_KEYS.forEach(k => {
+        const key = ck(k, chosen);
+        if (st.settings && st.settings[k] != null) lsSetJSON(key, st.settings[k]);
+        else { try { localStorage.removeItem(key); } catch {} }
+      });
+      lsSetJSON(ck('logitide-inkop', chosen), st.decisions?.purchases || {});
+      lsSetJSON(ck('logitide-flytt', chosen), st.decisions?.moves || {});
+    }
+  } catch {}
+  lsSetJSON(CUSTOMER_KEY, chosen);
+  window.dispatchEvent(new Event(CUSTOMER_EVENT));
+  return chosen;
+}
+
+let _settingsSyncTimer = null;
+function syncCustomerSettings() {
+  const c = currentCustomer();
+  if (!c?.id) return;
+  clearTimeout(_settingsSyncTimer);
+  _settingsSyncTimer = setTimeout(() => {
+    const settings = {};
+    SETTINGS_KEYS.forEach(k => { const v = lsGetJSON(ck(k, c), null); if (v != null) settings[k] = v; });
+    fetch(`${API_URL}/customers/${c.id}/settings`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }),
+    }).catch(() => {});
+  }, 600);
+}
+
+function saveCustomerDecision(kind, article, decision) {
+  const c = currentCustomer();
+  if (!c?.id) return;
+  fetch(`${API_URL}/customers/${c.id}/decisions`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, article, decision: decision ?? null }),
+  }).catch(() => {});
+}
+
+function useCustomer() {
+  const [c, setC] = useState(currentCustomer);
+  useEffect(() => {
+    const on = () => setC(currentCustomer());
+    window.addEventListener(CUSTOMER_EVENT, on);
+    return () => window.removeEventListener(CUSTOMER_EVENT, on);
+  }, []);
+  return c;
+}
+
+// Analysen hör till en kund: välj den kunden så att rätt inställningar och beslut visas
+async function ensureCustomerFor(data) {
+  if (!data || !('customer_id' in data)) return;
+  const cur = currentCustomer();
+  if ((data.customer_id || null) === (cur?.id || null)) return;
+  await selectCustomer(data.customer_id ? { id: data.customer_id } : null);
+}
+
+function CustomerPicker({ compact = false }) {
+  const customer = useCustomer();
+  const [list, setList] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    fetch(`${API_URL}/customers`).then(r => (r.ok ? r.json() : { customers: [] }))
+      .then(d => setList(d.customers || [])).catch(() => setList([]));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const create = async () => {
+    const n = name.trim();
+    if (!n) return;
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch(`${API_URL}/customers`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: n }),
+      });
+      if (!res.ok) throw new Error(await readError(res, 'Kunde inte skapa kunden.'));
+      const c = await res.json();
+      await selectCustomer(c);
+      setAdding(false); setName(''); load();
+    } catch (e) {
+      setError(e instanceof TypeError ? 'Kunde inte nå servern.' : e.message);
+    } finally { setBusy(false); }
+  };
+
+  const onPick = async (v) => {
+    if (v === '__new') { setAdding(true); return; }
+    const c = (list || []).find(x => String(x.id) === v);
+    await selectCustomer(c || null);
+  };
+
+  if (adding) {
+    return (
+      <div className={`lt-customer${compact ? ' is-compact' : ''}`}>
+        <span className="lt-subtle">Ny kund:</span>
+        <input className="lt-input" autoFocus value={name} placeholder="Kundens namn" aria-label="Kundens namn"
+          onChange={e => setName(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') create(); if (e.key === 'Escape') setAdding(false); }} />
+        <button className="lt-btn lt-btn-primary lt-btn-sm" onClick={create} disabled={busy || !name.trim()}>Skapa</button>
+        <button className="lt-btn lt-btn-ghost lt-btn-sm" onClick={() => { setAdding(false); setError(null); }}>Avbryt</button>
+        {error && <span className="lt-crit-text">{error}</span>}
+      </div>
+    );
+  }
+  return (
+    <div className={`lt-customer${compact ? ' is-compact' : ''}`}>
+      <span className="lt-subtle">Kund:</span>
+      <select className="lt-select" value={customer?.id ? String(customer.id) : ''} aria-label="Välj kund"
+        onChange={e => onPick(e.target.value)}>
+        <option value="">Ingen kund vald (test)</option>
+        {customer?.id && !(list || []).some(x => x.id === customer.id) && <option value={String(customer.id)}>{customer.name}</option>}
+        {(list || []).map(c => <option key={c.id} value={String(c.id)}>{c.name}{c.analyses ? ` (${c.analyses})` : ''}</option>)}
+        <option value="__new">+ Ny kund…</option>
+      </select>
+      {!compact && !customer?.id && <span className="lt-hint">Välj kund så sparas analys, inställningar och beslut på kunden.</span>}
+    </div>
+  );
+}
+
 // ─── THEME ────────────────────────────────────────────────────────────────
 function useTheme() {
   const [theme, setTheme] = useState(() => {
@@ -84,16 +235,18 @@ function fmtDuration(days) {
 }
 const statusColor = (s) => ({
   CRITICAL: '#ef4444', WATCH: '#f97316', OK: '#22c55e',
-  OVERSTOCK: '#a855f7', DEAD_STOCK: '#6b7280'
+  OVERSTOCK: '#a855f7', DEAD_STOCK: '#6b7280', NO_DATA: '#94a3b8'
 }[s] || '#6b7280');
 const statusLabel = (s) => ({
   CRITICAL: 'KRITISK', WATCH: 'BEVAKA', OK: 'OK',
-  OVERSTOCK: 'ÖVERLAGER', DEAD_STOCK: 'DÖTT LAGER'
+  OVERSTOCK: 'ÖVERLAGER', DEAD_STOCK: 'DÖTT LAGER', NO_DATA: 'SAKNAR DATA'
 }[s] || s);
 const abcColor = (abc) => ({ A: '#22c55e', B: '#f59e0b', C: '#6b7280' }[abc] || '#6b7280');
 
 // ─── LOKAL OMRÄKNING NÄR LEDTID ÄNDRAS ───────────────────────────────────
 function recalcArticle(a, newLeadTime) {
+  // Saldo eller förbrukning saknas i filen: ingen status eller inköpsförslag går att räkna
+  if (a.status === 'NO_DATA') return { ...a, lead_time_days: newLeadTime };
   // Speglar motor 3.0: säkerhetslager, beställningspunkt och status räknas om med ny ledtid.
   const lt = newLeadTime;
   const d = a.demand_per_day ?? 0;
@@ -674,26 +827,7 @@ function ImportWizard({ onAnalysis, onClose, auth }) {
       const form = new FormData();
       files.forEach(f => form.append('files', f));
       form.append('mapping', JSON.stringify(confirmedMapping));
-      // Skicka zone_config från localStorage — backend gör ALL zonmappning
-      try {
-        const savedCfg = localStorage.getItem('logitide-slottingConfig');
-        if (savedCfg) form.append('zone_config', savedCfg);
-      } catch {}
-      // Skicka leverantörsledtider — backend applicerar per artikel
-      try {
-        const supplierSettings = JSON.parse(localStorage.getItem('logitide-supplierSettings') || '{}');
-        const validSupplier = Object.fromEntries(
-          Object.entries(supplierSettings).filter(([, v]) => v != null && v !== '')
-        );
-        if (Object.keys(validSupplier).length > 0) {
-          form.append('supplier_lead_times', JSON.stringify(validSupplier));
-        }
-        const globalSettings = JSON.parse(localStorage.getItem('logitide-globalSettings') || '{}');
-        if (globalSettings.defaultLeadTime) {
-          form.append('global_lead_time', String(globalSettings.defaultLeadTime));
-        }
-        form.append('demand_method', globalSettings.demandMethod === 'trend' ? 'trend' : 'snitt');
-      } catch {}
+      collectSettingsInto(form);
       const headers = {};
       if (auth?.token) headers['Authorization'] = `Bearer ${auth.token}`;
       const res = await fetch(`${API_URL}/import/run`, { method: 'POST', body: form, headers });
@@ -1094,26 +1228,7 @@ function UploadPage({ onAnalysis, auth, onLogout, theme, onToggleTheme }) {
       setLoadingMsg(loadingMessages[0]);
       const formData = new FormData();
       formData.append('file', file);
-      // Skicka zone_config från localStorage — backend gör ALL zonmappning
-      try {
-        const savedCfg = localStorage.getItem('logitide-slottingConfig');
-        if (savedCfg) formData.append('zone_config', savedCfg);
-      } catch {}
-      // Skicka leverantörsledtider — backend applicerar per artikel
-      try {
-        const supplierSettings = JSON.parse(localStorage.getItem('logitide-supplierSettings') || '{}');
-        const validSupplier = Object.fromEntries(
-          Object.entries(supplierSettings).filter(([, v]) => v != null && v !== '')
-        );
-        if (Object.keys(validSupplier).length > 0) {
-          formData.append('supplier_lead_times', JSON.stringify(validSupplier));
-        }
-        const globalSettings = JSON.parse(localStorage.getItem('logitide-globalSettings') || '{}');
-        if (globalSettings.defaultLeadTime) {
-          formData.append('global_lead_time', String(globalSettings.defaultLeadTime));
-        }
-        formData.append('demand_method', globalSettings.demandMethod === 'trend' ? 'trend' : 'snitt');
-      } catch {}
+      collectSettingsInto(formData);
       let res;
       try {
         const headers = {};
@@ -1331,14 +1446,16 @@ function ArticleTable({ articles, showExplanation = true, hasCost = true, hasLoc
     }
     setEditingLedtid(null);
   };
-  const statusFilters = ['Alla', 'KRITISK', 'BEVAKA', 'OK', 'ÖVERLAGER'];
+  const statusFilters = ['Alla', 'KRITISK', 'BEVAKA', 'OK', 'ÖVERLAGER', 'DÖTT LAGER', 'SAKNAR DATA'];
   const abcFilters = ['Alla', 'A', 'B', 'C'];
   const filtered = articles?.filter(a => {
     const matchStatus = filter === 'Alla' ||
       (filter === 'KRITISK' && a.status === 'CRITICAL') ||
       (filter === 'BEVAKA' && a.status === 'WATCH') ||
       (filter === 'OK' && a.status === 'OK') ||
-      (filter === 'ÖVERLAGER' && a.status === 'OVERSTOCK');
+      (filter === 'ÖVERLAGER' && a.status === 'OVERSTOCK') ||
+      (filter === 'DÖTT LAGER' && a.status === 'DEAD_STOCK') ||
+      (filter === 'SAKNAR DATA' && (a.status === 'NO_DATA' || (a.data_flags || []).length > 0));
     const matchAbc = abcFilter === 'Alla' || a.abc === abcFilter;
     const matchSearch = !search || a.name?.toLowerCase().includes(search.toLowerCase()) || a.article?.toLowerCase().includes(search.toLowerCase());
     return matchStatus && matchAbc && matchSearch;
@@ -1402,8 +1519,8 @@ function ArticleTable({ articles, showExplanation = true, hasCost = true, hasLoc
               >
                 <td><div className="art-name">{a.name}</div><div className="art-id">{a.article}</div></td>
                 <td><span className="abc-chip" style={{ background: abcColor(a.abc) }}>{a.abc}{a.xyz ? `/${a.xyz}` : ''}</span></td>
-                <td>{fmt(a.stock)}</td>
-                <td style={{ color: a.status === 'CRITICAL' ? '#ef4444' : a.status === 'WATCH' ? '#f97316' : '#94a3b8' }}>{fmtDays(a.coverage_days)}</td>
+                <td>{a.stock_missing ? <span className="lt-subtle" title="Saldo saknas i filen">saknas</span> : fmt(a.stock)}</td>
+                <td style={{ color: a.status === 'CRITICAL' ? '#ef4444' : a.status === 'WATCH' ? '#f97316' : '#94a3b8' }}>{a.status === 'NO_DATA' ? '—' : fmtDays(a.coverage_days)}</td>
                 {onLedtidChange && (
                   <td onClick={e => e.stopPropagation()}>
                     {editingLedtid === a.article ? (
@@ -1491,7 +1608,7 @@ function purchaseTag(a) {
   return { label: 'Planera', tone: 'muted' };
 }
 
-function PurchaseLine({ a, dec, onDecide, hasCost }) {
+function PurchaseLine({ a, dec, onDecide, hasCost, earlier = null }) {
   const [open, setOpen] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const qty = dec?.qty ?? a.order_qty;
@@ -1534,6 +1651,7 @@ function PurchaseLine({ a, dec, onDecide, hasCost }) {
             {qty !== a.order_qty ? `förslag ${fmt(a.order_qty)}` : (moq > 1 ? `MOQ ${fmt(moq)}` : '')}
             {offPack && <span className="lt-warn-text"> · ej hel förp.</span>}
             {after != null && after > 365 && <span className="lt-warn-text"> · räcker {fmtDuration(after)}</span>}
+            {a.moq_warning && qty === a.order_qty && <div className="lt-warn-text">MOQ-varning · behov utan MOQ {fmt(a.order_qty_no_moq)} st</div>}
           </div>
         </td>
         <td className="num lt-num">{hasCost ? fmtKr(qty * (Number(a.cost) || 0)) : '—'}</td>
@@ -1555,11 +1673,11 @@ function PurchaseLine({ a, dec, onDecide, hasCost }) {
             </div>
           )}
           {status === 'approved' && (
-            <div className="lt-po-btns"><span className="lt-po-state ok"><LtIcon name="check" size={12} stroke={2.4} /> Godkänd</span>
+            <div className="lt-po-btns"><span className="lt-po-state ok" title={earlier ? 'Beslutet togs vid en tidigare analys av samma kund' : undefined}><LtIcon name="check" size={12} stroke={2.4} /> Godkänd{earlier ? ` ${shortDate(earlier)}` : ''}</span>
               <button className="lt-link-btn" onClick={() => onDecide(a.article, { ...(dec || {}), status: 'pending' })}>Ångra</button></div>
           )}
           {status === 'rejected' && (
-            <div className="lt-po-btns"><span className="lt-po-state">Avfärdad · {dec.reason}</span>
+            <div className="lt-po-btns"><span className="lt-po-state" title={earlier ? 'Beslutet togs vid en tidigare analys av samma kund' : undefined}>Avfärdad{earlier ? ` ${shortDate(earlier)}` : ''} · {dec.reason}</span>
               <button className="lt-link-btn" onClick={() => onDecide(a.article, { ...(dec || {}), status: 'pending', reason: undefined })}>Ångra</button></div>
           )}
         </td>
@@ -1586,9 +1704,16 @@ function PurchasingTab({ data }) {
   const { summary, articles = [] } = data;
   const hasCost = summary.has_cost_data;
   const fileKey = (data.import_meta?.filenames || []).join('+');
-  const storeKey = `logitide-inkop|${summary.analysis_timestamp}|${fileKey}`;
+  const customer = useCustomer();
+  const thisRun = summary.analysis_timestamp;
+  // Med kund: besluten sparas på kunden och följer med till nästa uppladdning.
+  // Från tidigare analyser följer bara Godkänd och Avfärdad med; ändrat antal gäller bara sin analys.
+  const storeKey = customer?.id ? ck('logitide-inkop', customer) : `logitide-inkop|${thisRun}|${fileKey}`;
   const [decisions, setDecisions] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(storeKey) || '{}'); } catch { return {}; }
+    const all = lsGetJSON(storeKey, {});
+    if (!customer?.id) return all;
+    return Object.fromEntries(Object.entries(all).filter(([, d]) => d && (
+      d.status === 'approved' || d.status === 'rejected' || d.analysis === thisRun)));
   });
   const [view, setView] = useState('order');
   const [abc, setAbc] = useState('Alla');
@@ -1612,7 +1737,11 @@ function PurchasingTab({ data }) {
     );
   }
 
-  const decide = (art, patch) => setDecisions(prev => ({ ...prev, [art]: patch }));
+  const decide = (art, patch) => {
+    const d = { ...patch, analysis: thisRun, decided_at: new Date().toISOString().slice(0, 10) };
+    setDecisions(prev => ({ ...prev, [art]: d }));
+    saveCustomerDecision('purchases', art, d);
+  };
   const qtyOf = (a) => decisions[a.article]?.qty ?? a.order_qty;
   const stOf = (a) => decisions[a.article]?.status || 'pending';
 
@@ -1639,6 +1768,9 @@ function PurchasingTab({ data }) {
     (x === 'Utan leverantör') - (y === 'Utan leverantör') || urgency(groups[x][0]) - urgency(groups[y][0]) || x.localeCompare(y, 'sv'));
 
   const valueOf = (list) => list.reduce((s, a) => s + qtyOf(a) * (Number(a.cost) || 0), 0);
+  // MOQ-förslag som ger mer lager än gränsen räknas in först när de är godkända
+  const moqHeld = active.filter(a => a.moq_warning && stOf(a) !== 'approved');
+  const counted = active.filter(a => !(a.moq_warning && stOf(a) !== 'approved'));
   const todayCount = active.filter(a => a.late_days > 0 || (dayDiff(a.last_order_date) ?? 99) <= 0).length;
   const weekCount = active.filter(a => !(a.late_days > 0) && (dayDiff(a.last_order_date) ?? 99) > 0 && dayDiff(a.last_order_date) <= 7).length;
   const lateCount = active.filter(a => a.late_days > 0).length;
@@ -1679,12 +1811,13 @@ function PurchasingTab({ data }) {
   } else {
     brief = {
       tone: lateCount ? 'crit' : 'warn',
-      title: `${fmt(active.length)} artiklar ska beställas${hasCost ? ` för ${fmtKr(valueOf(active))}` : ''}`,
+      title: `${fmt(active.length)} artiklar ska beställas${hasCost ? ` för ${fmtKr(valueOf(counted))}` : ''}`,
       text: [
         lateCount ? `${fmt(lateCount)} är redan för sent: de hinner ta slut innan en ny leverans kommer${hasCost && lateRisk ? ` (${fmtKr(lateRisk)} i risk)` : ''}` : null,
         todayCount - lateCount > 0 ? `${fmt(todayCount - lateCount)} till har sista beställningsdag idag` : null,
         weekCount ? `${fmt(weekCount)} inom en vecka` : null,
         expedite.length ? `${fmt(expedite.length)} leveranser behöver påskyndas` : null,
+        moqHeld.length ? `${fmt(moqHeld.length)} förslag${hasCost ? ` för ${fmtKr(valueOf(moqHeld))}` : ''} blir stora på grund av MOQ och räknas in först när du godkänt dem` : null,
       ].filter(Boolean).join('. ') + '.',
     };
   }
@@ -1733,8 +1866,8 @@ function PurchasingTab({ data }) {
         <KpiTile label="För sent" tone={lateCount ? 'crit' : null} value={fmt(lateCount)}
           sub={lateCount ? 'tar slut innan ny leverans kan komma' : 'inga artiklar'}
           tooltip={"Täcktiden är kortare än ledtiden. Även om du beställer idag blir det brist i ungefär (ledtid − täcktid) dagar.\nPåskynda leveransen eller hitta en snabbare leverantör."} />
-        <KpiTile label="Ordervärde" value={hasCost ? fmtMoney(valueOf(active)).v : '—'} unit={hasCost ? fmtMoney(valueOf(active)).u : null}
-          sub={hasCost ? `${fmtKr(valueOf(approved))} godkänt` : 'Kräver inköpspris i filen'} />
+        <KpiTile label="Ordervärde" value={hasCost ? fmtMoney(valueOf(counted)).v : '—'} unit={hasCost ? fmtMoney(valueOf(counted)).u : null}
+          sub={hasCost ? `${fmtKr(valueOf(approved))} godkänt${moqHeld.length ? ` · ${fmtKr(valueOf(moqHeld))} MOQ att kontrollera` : ''}` : 'Kräver inköpspris i filen'} />
         <KpiTile label="Leverantörer" value={fmt(suppliers)} sub={`${fmt(active.length)} orderrader`} />
         <KpiTile label="Påskynda" tone={expedite.length ? 'warn' : null} value={fmt(expedite.length)}
           sub="beställda men kommer för sent"
@@ -1779,11 +1912,7 @@ function PurchasingTab({ data }) {
                   {activeView === 'order' && (
                     <div className="lt-po-btns">
                       {pending.length > 0 && (
-                        <button className="lt-btn lt-btn-ghost lt-btn-sm" onClick={() => setDecisions(prev => {
-                          const next = { ...prev };
-                          pending.forEach(a => { next[a.article] = { ...(prev[a.article] || {}), qty: qtyOf(a), status: 'approved' }; });
-                          return next;
-                        })}>Godkänn alla ({fmt(pending.length)})</button>
+                        <button className="lt-btn lt-btn-ghost lt-btn-sm" onClick={() => pending.forEach(a => decide(a.article, { ...(decisions[a.article] || {}), qty: qtyOf(a), status: 'approved' }))}>Godkänn alla ({fmt(pending.length)})</button>
                       )}
                       <button className="lt-btn lt-btn-ghost lt-btn-sm" disabled={exporting}
                         onClick={() => { const ap = list.filter(a => stOf(a) === 'approved'); doExport(ap.length ? ap : list, ap.length > 0); }}>Exportera</button>
@@ -1799,7 +1928,8 @@ function PurchasingTab({ data }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {shown.map(a => <PurchaseLine key={a.article} a={a} dec={decisions[a.article]} onDecide={decide} hasCost={hasCost} />)}
+                      {shown.map(a => <PurchaseLine key={a.article} a={a} dec={decisions[a.article]} onDecide={decide} hasCost={hasCost}
+                        earlier={decisions[a.article]?.analysis && decisions[a.article].analysis !== thisRun ? decisions[a.article].decided_at : null} />)}
                     </tbody>
                   </table>
                 </div>
@@ -1858,7 +1988,7 @@ function PurchasingTab({ data }) {
       <p className="lt-hint lt-slot-method">
         Så räknar vi: en artikel ska beställas när lagerpositionen (saldo + alla öppna order) når beställningspunkten, alltså förbrukningen under ledtiden plus säkerhetslager.
         Förslaget fyller upp till beställningspunkten plus 30 dagars förbrukning, avrundat uppåt till hel förpackning. Sista beställningsdag är sista dagen du kan beställa innan lagret tar slut.
-        Dina beslut sparas i den här webbläsaren för den här analysen.
+        {' '}{customer?.id ? `Dina beslut sparas på ${customer.name} och finns kvar vid nästa uppladdning. Ändrade antal gäller bara den här analysen.` : 'Dina beslut sparas i den här webbläsaren för den här analysen. Välj en kund på startsidan så sparas de till nästa uppladdning.'}
       </p>
     </div>
   );
@@ -1887,7 +2017,22 @@ function SlottingTab({ data }) {
   const [view, setView] = useState('top');
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(50);
-  const [done, setDone] = useState({});
+  const customer = useCustomer();
+  // Med kund: avbockade flyttar sparas på kunden och finns kvar vid nästa uppladdning
+  const [done, setDone] = useState(() => customer?.id
+    ? Object.fromEntries(Object.entries(lsGetJSON(ck('logitide-flytt', customer), {})).filter(([, v]) => v?.done).map(([k]) => [k, true]))
+    : {});
+  const toggleDone = (art) => {
+    const v = !done[art];
+    setDone(d => ({ ...d, [art]: v }));
+    if (customer?.id) {
+      const key = ck('logitide-flytt', customer);
+      const all = lsGetJSON(key, {});
+      if (v) all[art] = { done: true, decided_at: new Date().toISOString().slice(0, 10) }; else delete all[art];
+      lsSetJSON(key, all);
+      saveCustomerDecision('moves', art, v ? all[art] : null);
+    }
+  };
 
   if (summary.slotting_version !== '2') {
     return (
@@ -2059,7 +2204,7 @@ function SlottingTab({ data }) {
                     <td className="lt-slot-reason">{a.move_reason || (activeView === 'changes' ? `Plockas ${fmtRate(a.pick_velocity || 0)}` : '')}</td>
                     {(activeView === 'top' || activeView === 'all') && (
                       <td><input type="checkbox" checked={!!done[a.article]} aria-label={`Markera ${a.article} som flyttad`}
-                        onChange={() => setDone(d => ({ ...d, [a.article]: !d[a.article] }))} /></td>
+                        onChange={() => toggleDone(a.article)} /></td>
                     )}
                   </tr>
                 ))}
@@ -2721,12 +2866,9 @@ function ChangePasswordCard() {
 }
 
 function SettingsTab({ data }) {
-  const loadLS = (key, def) => {
-    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch { return def; }
-  };
-  const saveLS = (key, val) => {
-    try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
-  };
+  // Inställningarna gäller vald kund (se KUNDER högst upp)
+  const loadLS = (key, def) => lsGetJSON(ck(key), def);
+  const saveLS = (key, val) => { lsSetJSON(ck(key), val); syncCustomerSettings(); };
 
   const [globalSettings, setGlobalSettings] = useState(() => loadLS('logitide-globalSettings', {
     defaultLeadTime: 14, serviceLevelA: 98, serviceLevelB: 95, serviceLevelC: 90,
@@ -2736,6 +2878,8 @@ function SettingsTab({ data }) {
     zoneA: { from: '1', to: '3' }, zoneB: { from: '4', to: '7' }, zoneC: { from: '8', to: '12' },
   }));
   const [articleOverrides, setArticleOverrides] = useState(() => loadLS('logitide-articleOverrides', {}));
+  const [articleMoq, setArticleMoq] = useState(() => loadLS('logitide-articleMoq', {}));
+  const [newArt, setNewArt] = useState({ art: '', lt: '', moq: '' });
 
   // Sparstatus per sektion
   const [savedSection, setSavedSection] = useState(null);
@@ -2760,6 +2904,7 @@ function SettingsTab({ data }) {
     saveLS('logitide-supplierSettings', supplierSettings);
     saveLS('logitide-slottingConfig', slottingConfig);
     saveLS('logitide-articleOverrides', articleOverrides);
+    saveLS('logitide-articleMoq', articleMoq);
     setSavedSection(section);
     setTimeout(() => setSavedSection(null), 2000);
   };
@@ -2768,6 +2913,7 @@ function SettingsTab({ data }) {
   const saveAll = () => saveSection('all');
 
   const toggleSection = (key) => setOpen(s => ({ ...s, [key]: !s[key] }));
+  const artKeys = [...new Set([...Object.keys(articleOverrides), ...Object.keys(articleMoq)])].sort();
 
   // ── Stilar ──────────────────────────────────────────────────────────────
   const cardStyle = {
@@ -2896,6 +3042,15 @@ function SettingsTab({ data }) {
                 </select>
                 <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Gäller när filen har månadskolumner. En egen kolumn för förbrukning per dag används alltid som den är. Gäller från nästa analys.</div>
               </div>
+              <div>
+                <label style={labelStyle}>MOQ-varning efter (månader)</label>
+                <input style={inputStyle} type="number" min="1" max="120"
+                  value={globalSettings.moqMaxMonths ?? 12}
+                  onChange={e => setGlobalSettings(s => ({ ...s, moqMaxMonths: parseInt(e.target.value) || 12 }))}
+                  onFocus={e => e.target.style.borderColor = '#6366f1'}
+                  onBlur={e => e.target.style.borderColor = 'var(--border)'} />
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Varnar när MOQ gör att ett köp räcker längre än så. De förslagen räknas inte in i ordervärdet förrän du godkänt dem.</div>
+              </div>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <SectionSaveBtn section="global" />
@@ -3012,14 +3167,14 @@ function SettingsTab({ data }) {
             <span style={{ fontSize: 16 }}>📌</span>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>Artikelspecifika ledtider</span>
-                {Object.keys(articleOverrides).length > 0 && (
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>Ledtid och MOQ per artikel</span>
+                {artKeys.length > 0 && (
                   <span style={{ fontSize: 11, background: '#6366f122', color: '#818cf8', borderRadius: 5, padding: '1px 7px', fontWeight: 600 }}>
-                    {Object.keys(articleOverrides).length} satta
+                    {artKeys.length} satta
                   </span>
                 )}
               </div>
-              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 1 }}>Sätts via artikelpanelen — har högsta prioritet</div>
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 1 }}>Går före leverantör och fil. Gäller från nästa analys.</div>
             </div>
           </div>
           <span style={{ color: 'var(--text3)', fontSize: 16, transition: 'transform 0.2s', transform: open.article ? 'rotate(180deg)' : 'rotate(0deg)' }}>▾</span>
@@ -3027,15 +3182,31 @@ function SettingsTab({ data }) {
 
         {open.article && (
           <div style={{ padding: '16px 20px 20px' }}>
-            {Object.keys(articleOverrides).length === 0 ? (
+            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 8, alignItems: 'end', marginBottom: 14 }}>
+              <div><label style={labelStyle}>Artikelnummer</label>
+                <input style={inputStyle} value={newArt.art} onChange={e => setNewArt(n => ({ ...n, art: e.target.value }))} placeholder="t.ex. 100123" /></div>
+              <div><label style={labelStyle}>Ledtid (dagar)</label>
+                <input style={inputStyle} type="number" min="1" value={newArt.lt} onChange={e => setNewArt(n => ({ ...n, lt: e.target.value }))} placeholder="–" /></div>
+              <div><label style={labelStyle}>MOQ (st)</label>
+                <input style={inputStyle} type="number" min="1" value={newArt.moq} onChange={e => setNewArt(n => ({ ...n, moq: e.target.value }))} placeholder="–" /></div>
+              <button className="lt-btn lt-btn-secondary"
+                disabled={!newArt.art.trim() || !(Number(newArt.lt) > 0 || Number(newArt.moq) > 0)}
+                onClick={() => {
+                  const k = newArt.art.trim();
+                  if (Number(newArt.lt) > 0) setArticleOverrides(s => ({ ...s, [k]: parseInt(newArt.lt) }));
+                  if (Number(newArt.moq) > 0) setArticleMoq(s => ({ ...s, [k]: Number(newArt.moq) }));
+                  setNewArt({ art: '', lt: '', moq: '' });
+                }}>Lägg till</button>
+            </div>
+            {artKeys.length === 0 ? (
               <div style={{ background: 'var(--bg3)', borderRadius: 8, padding: '14px 16px', fontSize: 13, color: 'var(--text3)', border: '1px dashed var(--border)' }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>Inga artikelspecifika ledtider satta ännu</div>
-                <div>Klicka på en artikel i Inköp- eller Översikt-fliken och redigera ledtiden direkt i artikelpanelen.</div>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Inga artikelinställningar ännu</div>
+                <div>Lägg in kundens exakta ledtid eller MOQ här, eller ändra ledtiden direkt i artikelpanelen. Värdena används i nästa analys och märks "din inställning".</div>
               </div>
             ) : (
               <>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-                  {Object.entries(articleOverrides).map(([art, days]) => (
+                  {artKeys.map(art => (
                     <div key={art} style={{
                       display: 'flex', alignItems: 'center', gap: 8,
                       background: '#6366f110', border: '1px solid #6366f133',
@@ -3043,10 +3214,17 @@ function SettingsTab({ data }) {
                     }}>
                       <div>
                         <div style={{ fontSize: 12, fontWeight: 700, color: '#818cf8' }}>{art}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text3)' }}>{days} dagar</div>
+                        <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+                          {[articleOverrides[art] != null ? `${articleOverrides[art]} dagar` : null,
+                            articleMoq[art] != null ? `MOQ ${articleMoq[art]}` : null].filter(Boolean).join(' · ')}
+                        </div>
                       </div>
                       <button
-                        onClick={() => setArticleOverrides(s => { const n = { ...s }; delete n[art]; return n; })}
+                        title="Ta bort"
+                        onClick={() => {
+                          setArticleOverrides(s => { const n = { ...s }; delete n[art]; return n; });
+                          setArticleMoq(s => { const n = { ...s }; delete n[art]; return n; });
+                        }}
                         style={{ background: 'none', border: 'none', color: '#ef444488', cursor: 'pointer', fontSize: 16, padding: 0, lineHeight: 1, marginLeft: 4 }}>
                         ×
                       </button>
@@ -3055,7 +3233,7 @@ function SettingsTab({ data }) {
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <button
-                    onClick={() => setArticleOverrides({})}
+                    onClick={() => { setArticleOverrides({}); setArticleMoq({}); }}
                     style={{ fontSize: 12, color: '#ef4444', background: 'none', border: '1px solid #ef444433', borderRadius: 6, padding: '5px 12px', cursor: 'pointer' }}>
                     Rensa alla
                   </button>
@@ -3199,8 +3377,9 @@ const fmtMoney = (n) => {
 // ─── Uträkning och säkerhet per artikel (motor v2.11) ─────────────────────
 const nf = (n, d = 1) => (n == null || Number.isNaN(Number(n)) ? '—'
   : Number(n).toLocaleString('sv-SE', { maximumFractionDigits: d }));
-const LT_SOURCE = { fil: 'från filen', 'leverantör': 'från leverantörsinställningen', standard: 'standardvärde – saknas i filen' };
-const STATUS_SV = { CRITICAL: 'Kritisk', WATCH: 'Bevaka', OK: 'OK', OVERSTOCK: 'Överlager', DEAD_STOCK: 'Dött lager' };
+const LT_SOURCE = { fil: 'från filen', 'leverantör': 'din inställning för leverantören', artikel: 'din inställning för artikeln', standard: 'standardvärde – saknas i filen' };
+const MOQ_SOURCE = { fil: 'från filen', artikel: 'din inställning för artikeln', standard: 'saknas i filen' };
+const STATUS_SV = { CRITICAL: 'Kritisk', WATCH: 'Bevaka', OK: 'OK', OVERSTOCK: 'Överlager', DEAD_STOCK: 'Dött lager', NO_DATA: 'Saknar data' };
 const CONF_LABEL = { 'HÖG': 'Hög', MEDEL: 'Medel', 'LÅG': 'Låg' };
 const CONF_TONE = { 'HÖG': 'good', MEDEL: 'warn', 'LÅG': 'crit' };
 
@@ -3245,7 +3424,8 @@ function CalcBreakdown({ a, cycleDays = 30 }) {
     { k: 'Säkerhetslager', v: `${nf(ss)} st`,
       s: [`${nf(a.safety_stock_days)} dagars förbrukning · servicenivåmål ${nf(a.service_target_pct)} %${a.service_target_source === 'inställning' ? ' (din inställning)' : ''}`,
           a.demand_cv_used != null ? `variation ${nf(a.demand_cv_used, 2)}${a.demand_cv_source === 'antagen' ? ' (antagen – historik saknas)' : ''}` : null,
-          a.lead_time_std_source === 'antagen' ? 'ledtidsvariation antagen 10 %' : null].filter(Boolean).join(' · ') },
+          a.lead_time_std_source === 'antagen' ? 'ledtidsvariation antagen 10 %' : null,
+          a.safety_stock_erp != null ? `affärssystemet har ${nf(a.safety_stock_erp, 0)} st` : null].filter(Boolean).join(' · ') },
     { k: 'Beställningspunkt', v: `${nf(rop)} st`, s: `${nf(d, dd)} × ${nf(lt, 0)} + ${nf(ss)}`, strong: true },
     { k: 'Lagerposition', v: `${nf(pos, 0)} st`,
       s: a.ordered_qty > 0 ? `saldo ${nf(a.stock, 0)} + beställt ${nf(a.ordered_qty, 0)}` : 'saldo, inget beställt' },
@@ -3253,7 +3433,7 @@ function CalcBreakdown({ a, cycleDays = 30 }) {
   if (a.order_qty > 0) {
     rows.push({ k: 'Beställ upp till', v: `${nf(upto)} st`, s: `beställningspunkt + ${cycleDays} dagars förbrukning` });
     rows.push({ k: 'Förslag', v: `${nf(a.order_qty, 0)} st`, strong: true,
-      s: `${nf(upto)} − ${nf(pos, 0)} = ${nf(Math.max(0, upto - pos))}, ${moq > 1 ? `avrundat uppåt till hela ${nf(moq, 0)}-tal` : 'avrundat uppåt'}` });
+      s: `${nf(upto)} − ${nf(pos, 0)} = ${nf(Math.max(0, upto - pos))}, ${moq > 1 ? `avrundat uppåt till hela ${nf(moq, 0)}-tal (MOQ ${MOQ_SOURCE[a.moq_source] || 'från filen'})` : 'avrundat uppåt'}` });
   }
   let rule;
   if (a.order_qty > 0 && a.moq_warning) rule = `MOQ ${nf(moq, 0)} st gör att lagret räcker ${fmtDuration(a.moq_warning_days)}. Kontrollera med leverantören om mindre antal går, eller om artikeln ska beställas mot order.`;
@@ -3333,13 +3513,13 @@ function ArticleDetailPanel({ article, onClose, onLedtidChange, ledtidOverride }
   const hasDemand = (a.demand_per_day || 0) > 0;
   const scale = Math.max(lt * 2, Math.min(cov, 400), 30);
   const pct = (v) => `${Math.max(0, Math.min(100, v / scale * 100))}%`;
-  const tone = { CRITICAL: 'crit', WATCH: 'warn', OVERSTOCK: 'over', DEAD_STOCK: 'dead' }[a.status] || 'good';
+  const tone = { CRITICAL: 'crit', WATCH: 'warn', OVERSTOCK: 'over', DEAD_STOCK: 'dead', NO_DATA: 'nodata' }[a.status] || 'good';
   const eta = a.eta_date && !['NaT', 'nat', 'null', 'None', 'undefined', ''].includes(String(a.eta_date).trim()) ? String(a.eta_date).slice(0, 10) : null;
   const kv = [
-    ['Saldo', `${fmt(a.stock)} st`],
+    ['Saldo', a.stock_missing ? 'saknas i filen' : `${fmt(a.stock)} st`],
     ['Beställt', a.ordered_qty > 0 ? `${fmt(a.ordered_qty)} st${eta ? ` · ${eta}` : ''}${a.order_late ? ' · försenad' : ''}` : '—'],
-    ['Förbrukning', hasDemand ? fmtRate(a.demand_per_day) : '—'],
-    ['Inköpspris', a.cost > 0 ? `${nf(a.cost, 2)} kr` : '—'],
+    ['Förbrukning', a.demand_missing ? 'saknas i filen' : (hasDemand ? fmtRate(a.demand_per_day) : '—')],
+    ['Inköpspris', a.cost > 0 ? `${nf(a.cost, 2)} kr` : (a.cost_missing ? 'saknas i filen' : '—')],
     ['Lagervärde', a.cost > 0 ? fmtKr(a.stock_value ?? a.stock * a.cost) : '—'],
     ['Plats', a.loc_original && a.loc_original !== 'nan' ? `${a.loc_original}${a.suggest_move ? ` → zon ${a.recommended_zone}` : ''}` : (a.loc || '—')],
   ];
@@ -3361,7 +3541,14 @@ function ArticleDetailPanel({ article, onClose, onLedtidChange, ledtidOverride }
           <button className="lt-icon-btn" onClick={onClose} aria-label="Stäng"><LtIcon name="x" /></button>
         </header>
 
-        {hasDemand && (
+        {(a.data_flags || []).length > 0 && (
+          <section className="lt-drawer-sec">
+            <div className="lt-drawer-label">Saknas i filen</div>
+            <ul className="lt-notes">{a.data_flags.map(f => <li key={f}>{f}</li>)}</ul>
+          </section>
+        )}
+
+        {hasDemand && a.status !== 'NO_DATA' && (
           <section className="lt-drawer-sec">
             <div className="lt-drawer-label">Täcktid mot ledtid</div>
             <div className="lt-cov" role="img" aria-label={`Lagret räcker ${nf(cov)} dagar, ledtid ${nf(lt, 0)} dagar`}>
@@ -3466,6 +3653,7 @@ const STATUS_SEGMENTS = [
   { key: 'ok', label: 'OK', cls: 'good' },
   { key: 'overstock', label: 'Överlager', cls: 'over' },
   { key: 'dead_stock', label: 'Dött lager', cls: 'dead' },
+  { key: 'no_data', label: 'Saknar data', cls: 'nodata' },
 ];
 function StatusBar({ summary }) {
   const total = Math.max(1, summary.total_articles || 0);
@@ -3480,7 +3668,7 @@ function StatusBar({ summary }) {
         ))}
       </div>
       <div className="lt-statuslegend">
-        {STATUS_SEGMENTS.map(s => (
+        {STATUS_SEGMENTS.filter(s => s.key !== 'no_data' || summary.no_data > 0).map(s => (
           <div key={s.key}>
             <span className={`lt-tone-dot ${s.cls}`} />
             <span>{s.label}</span>
@@ -3614,6 +3802,17 @@ function locationCheckCsv(rows, location) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function missingDataCsv(rows) {
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [['Artikel', 'Benämning', 'Saknas'].join(';'),
+    ...rows.map(a => [esc(a.article), esc(a.name), esc((a.data_flags || []).join(', '))].join(';'))];
+  const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = 'saknade-varden.csv'; link.click();
+  URL.revokeObjectURL(url);
+}
+
 function DataCheck({ validation, summary, articles = [] }) {
   const [open, setOpen] = useState(false);
   const suspect = summary.suspect_locations || [];
@@ -3634,13 +3833,19 @@ function DataCheck({ validation, summary, articles = [] }) {
   if (summary.safety_stock_fallback > 0 && summary.xyz_available === false) missing.push(`Månadshistorik saknas — säkerhetslagret bygger på en antagen variation (${String(summary.safety_stock_assumed_cv ?? 0.5).replace('.', ',')}). Med 12 månaders historik blir det exaktare`);
   if (summary.confidence_low > 0) missing.push(`${fmt(summary.confidence_low)} förslag har låg säkerhet — se skälen under Uträkning`);
   const items = [...missing, ...warnings];
+  const gaps = [
+    ['saldo', summary.missing_stock_count, 'visas som Saknar data, inte som brist'],
+    ['förbrukning', summary.missing_demand_count, 'visas som Saknar data, inte som dött lager'],
+    ['inköpspris', summary.missing_price_count, 'inte med i kronorna'],
+  ].filter(g => g[1] > 0);
+  const gapArticles = articles.filter(a => (a.data_flags || []).length > 0);
   const locItems = suspect.map(l => ({
     l,
     text: `Platsen ”${l.location}”: ${fmt(l.articles_zero_stock)} artiklar har förbrukning men saldo 0 (${l.share_pct} % av platsens artiklar). ` +
       `Kontrollera om saldot stämmer — om varorna finns på plats är de inte slut. ` +
       `Det gäller ${fmt(l.critical)} av de kritiska${l.order_value_sek > 0 ? ` och ${fmtKr(l.order_value_sek)} av inköpsförslaget` : ''}.`,
   }));
-  if (!validation?.summary && !items.length && !locItems.length) return null;
+  if (!validation?.summary && !items.length && !locItems.length && !gaps.length) return null;
   const total = items.length + locItems.length;
   return (
     <div className="lt-datacheck">
@@ -3654,6 +3859,20 @@ function DataCheck({ validation, summary, articles = [] }) {
           </button>
         )}
       </div>
+      {gaps.length > 0 && (
+        <div className="lt-loccheck">
+          <div className="lt-loccheck-row">
+            <span className="lt-tone-dot warn" aria-hidden="true" />
+            <span className="lt-loccheck-text">
+              <b>Saknas i filen:</b> {gaps.map(([what, n, how]) => `${fmt(n)} artiklar utan ${what} (${how})`).join(' · ')}.
+              {' '}Tomma celler räknas inte som 0. Fyll i dem i affärssystemet och kör en ny export för en komplett bild.
+            </span>
+            <button className="lt-btn lt-btn-ghost lt-btn-sm" onClick={() => missingDataCsv(gapArticles)}>
+              Exportera lista
+            </button>
+          </div>
+        </div>
+      )}
       {locItems.length > 0 && (
         <div className="lt-loccheck">
           {locItems.map(({ l, text }) => (
@@ -3708,7 +3927,7 @@ function OverviewTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider, o
         facts.critA > 0 ? `${fmt(facts.critA)} är A-artiklar` : null,
       ].filter(Boolean).join(' och ') + (facts.outOfStock || facts.critA ? '. ' : '') +
         (hasCost && summary.total_risk_sek > 0 ? `Förbrukning för ${fmtKr(summary.total_risk_sek)} hinner inte täckas om inget görs. ` : '') +
-        (hasCost && summary.total_order_value_sek > 0 ? `Inköpsförslaget: ${fmt(summary.articles_to_order)} artiklar för ${fmtKr(summary.total_order_value_sek)}${summary.moq_warning_value_sek > 0 ? `, varav ${fmtKr(summary.moq_warning_value_sek)} styrs av MOQ och bör kontrolleras` : ''}.` : 'Se inköpsförslaget för kvantiteter.'),
+        (hasCost && summary.total_order_value_sek > 0 ? `Inköpsförslaget: ${fmt(summary.articles_to_order)} artiklar för ${fmtKr(summary.total_order_value_sek - (summary.moq_warning_value_sek || 0))}${summary.moq_warning_value_sek > 0 ? `. Dessutom ${fmt(summary.moq_excess_count)} förslag för ${fmtKr(summary.moq_warning_value_sek)} som blir stora på grund av MOQ och väntar på din kontroll` : ''}.` : 'Se inköpsförslaget för kvantiteter.'),
       cta: 'Öppna inköpslistan', tab: 'purchasing',
     };
   } else if (summary.articles_to_order > 0) {
@@ -3747,7 +3966,7 @@ function OverviewTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider, o
           onClick={() => onNavigate('purchasing')}
           tooltip={"Kritisk = slut i lager, tar slut innan inkommande leverans, eller saldo + inkommande räcker kortare än ledtiden.\nBevaka = lagerpositionen har nått beställningspunkten, eller täcktiden är under 2× (A), 1,5× (B), 1,2× (C) ledtiden."} />
         <KpiTile label="Att beställa" tone="warn" value={fmt(summary.articles_to_order)}
-          sub={hasCost ? `Ordervärde ${fmtKr(summary.total_order_value_sek)}` : 'Lägg till inköpspris för ordervärde'}
+          sub={hasCost ? `Ordervärde ${fmtKr(summary.total_order_value_sek - (summary.moq_warning_value_sek || 0))}${summary.moq_warning_value_sek > 0 ? ` + ${fmtKr(summary.moq_warning_value_sek)} MOQ att kontrollera` : ''}` : 'Lägg till inköpspris för ordervärde'}
           onClick={() => onNavigate('purchasing')}
           tooltip={"Lagerpositionen (saldo + alla öppna order) är nere på beställningspunkten: förbrukning × ledtid + säkerhetslager.\nKvantiteten fyller upp till beställningspunkten + 30 dagars förbrukning, avrundat uppåt till MOQ."} />
         <KpiTile label="Bundet kapital" value={hasCost ? cap.v : null} unit={hasCost ? cap.u : null}
@@ -3893,6 +4112,11 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
 
   const handleLedtidChange = (articleId, newDays) => {
     setLedtidOverrides(prev => ({ ...prev, [articleId]: newDays }));
+    try {
+      const saved = JSON.parse(localStorage.getItem(ck('logitide-articleOverrides')) || '{}');
+      localStorage.setItem(ck('logitide-articleOverrides'), JSON.stringify({ ...saved, [articleId]: newDays }));
+    } catch {}
+    syncCustomerSettings();
   };
   const handleResetLedtider = () => {
     if (window.confirm('Återställ alla manuella ledtider till originalvärden?')) setLedtidOverrides({});
@@ -3926,6 +4150,8 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
   const current = tabs.find(t => t.id === activeTab);
   const meta = effectiveData?.import_meta;
   const sourceName = meta?.filenames?.length ? (meta.filenames.length === 1 ? meta.filenames[0] : `${meta.filenames[0]} + ${meta.filenames.length - 1}`) : null;
+  const dashCustomer = useCustomer();
+  const customerName = dashCustomer?.id && (data?.customer_id == null || data.customer_id === dashCustomer.id) && data?.customer_id ? dashCustomer.name : null;
 
   return (
     <div className="lt-dash">
@@ -3968,9 +4194,11 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
           <div style={{ minWidth: 0 }}>
             <h1>{current?.label}</h1>
             <div className="lt-main-meta">
+              {customerName && <span className="lt-chip" title="Analysen hör till kunden. Inställningar och beslut gäller kunden.">{customerName}</span>}
               {sourceName && <span className="lt-mono" title={sourceName}>{sourceName}</span>}
               <span className="lt-num">{fmt(summary?.total_articles)} artiklar</span>
               {summary?.analysis_timestamp && <span>Analyserad {summary.analysis_timestamp}</span>}
+              {summary?.settings_applied?.length > 0 && <span className="lt-warn-text" title={summary.settings_applied.join('\n')}>Dina inställningar används ({summary.settings_applied.length})</span>}
               {summary?.demand_basis && <span title="Så räknas förbrukningen. Ändras under Inställningar.">Förbrukning: {summary.demand_basis.charAt(0).toLowerCase() + summary.demand_basis.slice(1)}</span>}
             </div>
           </div>
@@ -4086,17 +4314,26 @@ const LT_MAX_FILES = 5;
 const LT_MAX_BYTES = 20 * 1024 * 1024;
 
 function collectSettingsInto(form) {
-  try { const cfg = localStorage.getItem('logitide-slottingConfig'); if (cfg) form.append('zone_config', cfg); } catch {}
+  try { const cfg = localStorage.getItem(ck('logitide-slottingConfig')); if (cfg) form.append('zone_config', cfg); } catch {}
   try {
-    const sup = JSON.parse(localStorage.getItem('logitide-supplierSettings') || '{}');
+    const sup = JSON.parse(localStorage.getItem(ck('logitide-supplierSettings')) || '{}');
     const valid = Object.fromEntries(Object.entries(sup).filter(([, v]) => v != null && v !== ''));
     if (Object.keys(valid).length) form.append('supplier_lead_times', JSON.stringify(valid));
-    const gs = JSON.parse(localStorage.getItem('logitide-globalSettings') || '{}');
+    const gs = JSON.parse(localStorage.getItem(ck('logitide-globalSettings')) || '{}');
     if (gs.defaultLeadTime) form.append('global_lead_time', String(gs.defaultLeadTime));
     form.append('demand_method', gs.demandMethod === 'trend' ? 'trend' : 'snitt');
+    if (gs.moqMaxMonths) form.append('moq_max_months', String(gs.moqMaxMonths));
+    // Artikel i Inställningar går före leverantör och fil (ledtid och MOQ)
+    const lt = JSON.parse(localStorage.getItem(ck('logitide-articleOverrides')) || '{}');
+    const mq = JSON.parse(localStorage.getItem(ck('logitide-articleMoq')) || '{}');
+    const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, Number(v)]));
+    if (Object.keys(clean(lt)).length || Object.keys(clean(mq)).length)
+      form.append('article_overrides', JSON.stringify({ lead_time: clean(lt), moq: clean(mq) }));
     const sl = { A: gs.serviceLevelA, B: gs.serviceLevelB, C: gs.serviceLevelC };
     if (Object.values(sl).some(v => v != null && v !== '')) form.append('service_levels', JSON.stringify(sl));
   } catch {}
+  const c = currentCustomer();
+  if (c?.id) form.append('customer_id', String(c.id));
 }
 
 async function readError(res, fallback) {
@@ -4564,6 +4801,7 @@ function ImportStudio({ auth, onAnalysis, latest, analysisCount, onOpenLatest })
       <div className="lt-studio">
         <StepRail step="files" />
         <div className="lt-hero-center">
+          <CustomerPicker />
           <div className="lt-eyebrow">Ny analys</div>
           <h1>Släpp er lagerfil. Resten sköter Logitide.</h1>
           <p>Excel eller CSV direkt från affärssystemet — en eller flera filer. Kolumnerna tolkas automatiskt och ni ser direkt vad datan räcker till.</p>
@@ -4822,12 +5060,14 @@ function ImportStudio({ auth, onAnalysis, latest, analysisCount, onOpenLatest })
 function DashboardHome({ onAnalysis, onOpenAnalysis, existingData, auth, onLogout, theme, onToggleTheme }) {
   const [latest, setLatest] = useState(null);
   const [analysisCount, setAnalysisCount] = useState(0);
+  const customer = useCustomer();
 
   useEffect(() => {
     if (!auth?.token) return;
     let alive = true;
+    setLatest(null); setAnalysisCount(0);
     const headers = { Authorization: `Bearer ${auth.token}` };
-    fetch(`${API_URL}/history`, { headers })
+    fetch(`${API_URL}/history${customer?.id ? `?customer_id=${customer.id}` : ''}`, { headers })
       .then(r => (r.ok ? r.json() : { analyses: [] }))
       .then(async d => {
         const list = d.analyses || [];
@@ -4839,11 +5079,11 @@ function DashboardHome({ onAnalysis, onOpenAnalysis, existingData, auth, onLogou
       })
       .catch(() => {});
     return () => { alive = false; };
-  }, [auth]);
+  }, [auth, customer?.id]);
 
   const openLatest = () => {
     const d = latest?.full_data;
-    if (d?.articles) (onOpenAnalysis || onAnalysis)(d);
+    if (d?.articles) (onOpenAnalysis || onAnalysis)({ ...d, customer_id: latest.customer_id ?? null });
   };
 
   return (
@@ -5133,6 +5373,9 @@ function ComparePanel({ idA, idB, token, labelA, labelB, onClose }) {
 
 // ─── HISTORY TAB ──────────────────────────────────────────────────────────
 function HistoryTab({ token, onLoadAnalysis }) {
+  const customer = useCustomer();
+  const [scope, setScope] = useState(customer?.id ? 'customer' : 'all');
+  const byCustomer = scope === 'customer' && !!customer?.id;
   const [history, setHistory] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState(null);
@@ -5142,20 +5385,29 @@ function HistoryTab({ token, onLoadAnalysis }) {
   const [openingId, setOpeningId] = useState(null); // which row is loading
 
   useEffect(() => {
-    fetch(`${API_URL}/history`, {
+    setLoading(true);
+    fetch(`${API_URL}/history${byCustomer ? `?customer_id=${customer.id}` : ''}`, {
       headers: { Authorization: `Bearer ${token}` }
     })
       .then(r => r.json())
       .then(d => setHistory(d.analyses || []))
       .catch(() => setHistory([]))
       .finally(() => setLoading(false));
-  }, [token]);
+  }, [token, byCustomer, customer?.id]);
+
+  const scopeBar = customer?.id ? (
+    <div className="lt-seg" role="group" aria-label="Visa historik för" style={{ marginBottom: 16 }}>
+      <button className={byCustomer ? 'is-active' : ''} onClick={() => setScope('customer')}>{customer.name}</button>
+      <button className={!byCustomer ? 'is-active' : ''} onClick={() => setScope('all')}>Alla kunder</button>
+    </div>
+  ) : null;
 
   const handleClearHistory = async () => {
-    if (!window.confirm('Nollställ all historik? Detta kan inte ångras.')) return;
+    if (!window.confirm(byCustomer ? `Ta bort all historik för ${customer.name}? Detta kan inte ångras.`
+      : 'Nollställ all historik för alla kunder? Detta kan inte ångras.')) return;
     setClearing(true);
     try {
-      await fetch(`${API_URL}/history`, {
+      await fetch(`${API_URL}/history${byCustomer ? `?customer_id=${customer.id}` : ''}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -5180,7 +5432,7 @@ function HistoryTab({ token, onLoadAnalysis }) {
       const detail = await res.json();
       const analysisData = detail.full_data || detail;
       if (analysisData && analysisData.articles) {
-        onLoadAnalysis(analysisData);
+        onLoadAnalysis({ ...analysisData, customer_id: detail.customer_id ?? null });
       } else {
         alert('Kunde inte ladda analysen — analysen saknar fullständig data.');
       }
@@ -5191,10 +5443,11 @@ function HistoryTab({ token, onLoadAnalysis }) {
     }
   };
 
-  if (loading) return <div className="tab-content"><p style={{ color: '#94a3b8' }}>Hämtar historik…</p></div>;
+  if (loading) return <div className="tab-content">{scopeBar}<p style={{ color: '#94a3b8' }}>Hämtar historik…</p></div>;
   if (!history || !history.length) return (
     <div className="tab-content">
-      <p style={{ color: '#94a3b8' }}>Ingen historik ännu — kör din första analys så sparas den här automatiskt.</p>
+      {scopeBar}
+      <p style={{ color: '#94a3b8' }}>{byCustomer ? `Ingen historik för ${customer.name} ännu — analyser som körs med kunden vald sparas här.` : 'Ingen historik ännu — kör din första analys så sparas den här automatiskt.'}</p>
     </div>
   );
 
@@ -5207,11 +5460,12 @@ function HistoryTab({ token, onLoadAnalysis }) {
   // inom samma motorversion, eftersom de räknas annorlunda från motor 2.11 och 3.0.
   const engineOf = (h) => h?.summary?.engine_version || '2.10';
   const fileKey = (h) => String(h?.filename || '').trim().toLowerCase();
-  const fileHist = history.filter(h => fileKey(h) === fileKey(latest));
+  // Med kund vald är alla analyser samma lager, även om filnamnet ändras varje månad
+  const fileHist = byCustomer ? history : history.filter(h => fileKey(h) === fileKey(latest));
   const prevFile = fileHist[1] || null;
   const sameEngine = fileHist.filter(h => engineOf(h) === engineOf(latest));
   const prevSame = prevFile && engineOf(prevFile) === engineOf(latest) ? prevFile : null;
-  const otherFileNote = !prevFile && prev ? 'Ingen tidigare analys av samma fil att jämföra med' : null;
+  const otherFileNote = !prevFile && prev ? (byCustomer ? 'Ingen tidigare analys av kunden att jämföra med' : 'Ingen tidigare analys av samma fil att jämföra med') : null;
   const slValues = [...sameEngine].reverse().map(h => h.summary?.a_service_level_pct ?? 0);
   const critValues = [...sameEngine].reverse().map(h => h.summary?.critical ?? 0);
   const capValues = [...fileHist].reverse().map(h => Math.round((h.summary?.total_stock_value_sek ?? 0) / 1000));
@@ -5244,6 +5498,7 @@ function HistoryTab({ token, onLoadAnalysis }) {
 
   return (
     <div className="tab-content">
+      {scopeBar}
       {selectedId && (
         <HistoryDetailModal analysisId={selectedId} token={token} onClose={() => setSelectedId(null)} />
       )}
@@ -5381,7 +5636,7 @@ function HistoryTab({ token, onLoadAnalysis }) {
                     {fmtDate(h.created_at)}
                     {i === 0 && <span style={{ marginLeft: 6, fontSize: 10, background: '#6366f1', color: '#fff', borderRadius: 4, padding: '1px 5px' }}>SENASTE</span>}
                   </td>
-                  <td style={{ padding: '10px 12px', color: 'var(--text)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={h.filename || ''}>{h.filename || '—'}</td>
+                  <td style={{ padding: '10px 12px', color: 'var(--text)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={h.filename || ''}>{h.filename || '—'}{!byCustomer && h.customer_name ? <span className="lt-chip" style={{ marginLeft: 6 }}>{h.customer_name}</span> : null}</td>
                   <td style={{ padding: '10px 12px', color: 'var(--text)' }}>{fmt(h.summary?.total_articles)}</td>
                   <td style={{ padding: '10px 12px', color: h.summary?.critical > 0 ? '#ef4444' : '#22c55e', fontWeight: 600 }}>{h.summary?.critical ?? '—'}</td>
                   <td style={{ padding: '10px 12px', color: (h.summary?.a_service_level_pct ?? 0) >= 95 ? '#22c55e' : (h.summary?.a_service_level_pct ?? 0) >= 85 ? '#f97316' : '#ef4444', fontWeight: 600 }}>{h.summary?.a_service_level_pct ?? '—'}%</td>
@@ -5470,7 +5725,8 @@ export default function App() {
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
   }, [handleLogout]);
 
-  const handleAnalysis = (data) => {
+  const handleAnalysis = async (data) => {
+    await ensureCustomerFor(data);
     setAnalysisData(data);
     setShowHome(false);
   };
@@ -5479,15 +5735,8 @@ export default function App() {
     setShowHome(true);
   };
 
-  const handleOpenFullAnalysis = (data) => {
-    setAnalysisData(data);
-    setShowHome(false);
-  };
-
-  const handleLoadHistoryAnalysis = (data) => {
-    setAnalysisData(data);
-    setShowHome(false);
-  };
+  const handleOpenFullAnalysis = handleAnalysis;
+  const handleLoadHistoryAnalysis = handleAnalysis;
 
   if (!auth) return <LoginPage onLogin={(a) => { setAuthNotice(null); setAuth(a); }} notice={authNotice} theme={theme} onToggleTheme={toggleTheme} />;
   if (!showHome && analysisData) return <Dashboard data={analysisData} auth={auth} onReset={handleGoHome} onLogout={handleLogout} theme={theme} onToggleTheme={toggleTheme} onLoadAnalysis={handleLoadHistoryAnalysis} />;
