@@ -1359,3 +1359,72 @@ body { font-family: var(--font); letter-spacing: -0.005em; -webkit-font-smoothin
 .lt-customer .lt-select, .lt-customer .lt-input { height: 32px; min-width: 220px; width: auto; }
 .lt-customer .lt-hint { flex-basis: 100%; text-align: center; }
 .lt-customer.is-compact { justify-content: flex-start; margin: 0; }
+
+/* ─── Riktvisare (lagrets hälsa) ───────────────────────────────────────── */
+.lt-health { margin-bottom: 16px; }
+.lt-health-title { font-size: 18px !important; letter-spacing: -0.02em; margin-top: 2px !important; }
+.lt-health-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1100px) { .lt-health-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.lt-health-tile {
+  position: relative; display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 14px 16px 12px;
+  border: 1px solid var(--border); border-left-width: 4px; border-radius: var(--r-lg); background: var(--bg2);
+  color: var(--text); font: inherit; min-height: 150px;
+}
+.lt-health-tile.good { border-left-color: var(--green); }
+.lt-health-tile.warn { border-left-color: var(--orange); }
+.lt-health-tile.crit { border-left-color: var(--red); }
+.lt-health-tile.none { border-left-color: var(--border-strong); }
+.lt-health-tile.is-link { cursor: pointer; }
+.lt-health-tile.is-link:hover { background: var(--bg3); }
+.lt-health-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.lt-health-badge { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+.lt-health-badge.good { background: var(--green-soft); color: var(--green); }
+.lt-health-badge.warn { background: var(--orange-soft); color: var(--orange); }
+.lt-health-badge.crit { background: var(--red-soft); color: var(--red); }
+.lt-health-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-top: auto; font-size: 11.5px; }
+.lt-health-delta { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text2); }
+.lt-health-delta.up { color: var(--green); }
+.lt-health-delta.down { color: var(--red); }
+.lt-health-spark { position: absolute; right: 14px; top: 44px; opacity: .9; }
+.lt-health-charts { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 24px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+@media (max-width: 1100px) { .lt-health-charts { grid-template-columns: 1fr; } }
+.lt-health-chart-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+.lt-health-chart-head .lt-subtle { font-weight: 400; margin-left: auto; font-size: 12px; }
+.lt-capbar { display: flex; gap: 2px; height: 14px; border-radius: 4px; overflow: hidden; background: var(--bg4); }
+.lt-capbar .seg { height: 100%; min-width: 3px; }
+.lt-capbar .seg.good { background: var(--green); }
+.lt-capbar .seg.over { background: var(--purple); }
+.lt-capbar .seg.dead { background: var(--text3); }
+.lt-capbar .seg.gap { background: repeating-linear-gradient(45deg, var(--red) 0 2px, transparent 2px 6px); box-shadow: inset 0 0 0 1px var(--red-soft); }
+
+/* Datakontrollens AI-punkter */
+.lt-datacheck-points { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+.lt-datacheck-points li { line-height: 1.45; }
+
+/* Plockklass med ord (inte samma sak som värde-ABC) */
+.lt-pick { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11.5px; font-weight: 500; border: 1px solid var(--border); color: var(--text2); background: var(--bg3); white-space: nowrap; }
+.lt-pick.pA { color: var(--text); border-color: var(--border-strong); background: var(--bg4); font-weight: 600; }
+.lt-pick.pD, .lt-pick.pU { color: var(--text3); background: transparent; border-style: dashed; }
+
+/* ─── Utskrift / PDF för kundmöten: alltid ljust, utan meny och knappar ─── */
+@media print {
+  :root, [data-theme="dark"], [data-theme="light"] {
+    --bg: #FFFFFF; --bg2: #FFFFFF; --bg3: #F3F3F5; --bg4: #E7E7EA;
+    --border: #D9D9DE; --border-strong: #C4C4CC;
+    --text: #0B0B0C; --text2: #3F3F46; --text3: #71717A;
+    --accent: #5B4DE6; --accent-soft: rgba(91, 77, 230, 0.10);
+    --green: #13A15F; --green-soft: rgba(19, 161, 95, 0.12);
+    --orange: #C77C02; --orange-soft: rgba(199, 124, 2, 0.12);
+    --red: #D92D34; --red-soft: rgba(217, 45, 52, 0.10);
+    --purple: #7C3AED; --shadow: none;
+  }
+  @page { size: A4 landscape; margin: 12mm; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body, .lt-dash, .lt-main { background: #fff !important; }
+  .lt-side, .lt-main-actions, .lt-btn, .lt-link-btn, .lt-health-noprint { display: none !important; }
+  .lt-main .tab-content { padding: 0 !important; }
+  .lt-health, .lt-brief, .lt-kpi-row, .lt-panel { break-inside: avoid; }
+  .lt-overview > .section { display: none !important; }  /* hela artikeltabellen skrivs inte ut */
+  .lt-health-row { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+  .lt-health-charts { grid-template-columns: 1.2fr 1fr 1fr !important; }
+}
