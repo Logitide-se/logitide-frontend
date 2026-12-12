@@ -5252,7 +5252,7 @@ function ImportStudio({ auth, onAnalysis, latest, analysisCount, onOpenLatest })
               {[
                 ['Artiklar', fmtInt(latest.summary.total_articles), ''],
                 ['Kritiska', fmtInt(latest.summary.critical), latest.summary.critical > 0 ? 'crit' : 'good'],
-                ['Att beställa', fmtInt(latest.summary.articles_to_order), latest.summary.articles_to_order > 0 ? 'warn' : ''],
+                ['Att beställa', `${fmtInt(ordersOk(latest.summary))}${moqHeldCount(latest.summary) > 0 ? ` + ${fmtInt(moqHeldCount(latest.summary))} MOQ` : ''}`, ordersOk(latest.summary) > 0 ? 'warn' : ''],
                 ['A utan bristrisk', latest.summary.a_service_level_pct != null ? `${latest.summary.a_service_level_pct} %` : '—', latest.summary.a_service_level_pct >= 95 ? 'good' : 'warn'],
                 ['Bundet kapital', latest.summary.has_cost_data ? `${fmtInt(latest.summary.total_stock_value_sek / 1000)} tkr` : '—', ''],
               ].map(([l, v, c]) => (
