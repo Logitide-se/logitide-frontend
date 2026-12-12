@@ -3663,6 +3663,7 @@ function ArticleDetailPanel({ article, onClose, onLedtidChange, ledtidOverride }
               <span className={`lt-status-pill ${tone}`}><span className={`lt-tone-dot ${tone}`} />{STATUS_SV[a.status] || a.status}</span>
               {a.abc && <span className={`lt-abc-key k${a.abc} sm`}>{a.abc}</span>}
               {a.xyz && <span className="lt-chip lt-mono">{a.xyz}</span>}
+              {a.new_article && <span className="lt-chip" title={`Ny artikel: ${a.history_months} månaders historik. Förbrukningen räknas från första månaden med data.`}>Ny · {a.history_months} mån</span>}
               <ConfidenceChip a={a} />
             </div>
             <h2>{a.name || a.article}</h2>
@@ -3878,6 +3879,7 @@ function ActionItem({ a, rank, hasCost, articles }) {
             <b>{a.name || a.article}</b>
             {a.name && <span className="lt-mono lt-subtle">{a.article}</span>}
             {a.abc && <span className={`lt-abc-key k${a.abc} sm`}>{a.abc}</span>}
+            {a.new_article && <span className="lt-chip" title={`Ny artikel: ${a.history_months} månaders historik`}>Ny</span>}
           </div>
           <div className="lt-action-desc">
             <span className="lt-action-do">{a.action}</span> · {fixReason(a.reason)}
@@ -4309,6 +4311,7 @@ function FocusRows({ rows, cols, showAll, colSpan }) {
               <div className="lt-focus-art">
                 <b>{r.name || r.article}</b>
                 {r.abc && <span className={`lt-abc-key k${r.abc} sm`}>{r.abc}</span>}
+                {r.new_article && <span className="lt-chip" title={`Ny artikel: ${r.history_months} månaders historik`}>Ny</span>}
               </div>
               {r.name && <div className="lt-mono lt-subtle lt-focus-artno">{r.article}</div>}
             </td>
