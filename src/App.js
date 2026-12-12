@@ -34,7 +34,7 @@ const AUTH_EXPIRED_EVENT = 'logitide-auth-expired';
 const CUSTOMER_KEY = 'logitide-customer';
 const CUSTOMER_EVENT = 'logitide-customer-changed';
 const SETTINGS_KEYS = ['logitide-globalSettings', 'logitide-supplierSettings', 'logitide-slottingConfig',
-  'logitide-articleOverrides', 'logitide-articleMoq'];
+  'logitide-articleOverrides', 'logitide-articleMoq', 'logitide-healthTargets'];
 function currentCustomer() {
   try { return JSON.parse(localStorage.getItem(CUSTOMER_KEY) || 'null'); } catch { return null; }
 }
@@ -2029,13 +2029,19 @@ function PurchasingTab({ data }) {
 
 
 // ─── SLOTTING v4 — plockklass, zon efter kapacitet, klassbyten ───────────
+// Plockklasser visas med ord så att de inte blandas ihop med värde-ABC (koderna A–D finns kvar i datan)
+const PICK_LABEL = { A: 'Snabb', B: 'Medel', C: 'Långsam', D: 'Ingen', U: 'Ingen klass' };
+const pickLabel = (c) => PICK_LABEL[c] || c || '—';
+function PickChip({ c }) {
+  return <span className={`lt-pick p${c || 'U'}`}>{pickLabel(c)}</span>;
+}
 const SLOT_DIR = { 'NÄRMARE': { label: 'Närmare', tone: 'info' }, 'LÄNGRE BORT': { label: 'Gör plats', tone: 'muted' } };
 const CHG_LABEL = { UPP: 'Upp', NED: 'Ned' };
 
 function slotCsv(rows) {
   const head = ['Ordning', 'Artikelnummer', 'Benämning', 'Plockklass', 'Plock per dag', 'Nuvarande plats', 'Nuvarande zon', 'Ny zon', 'Riktning', 'Gör först', 'Skäl'];
   const esc = (x) => { const t = String(x ?? ''); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
-  const lines = rows.map(a => [a.move_rank || '', a.article, a.name, a.slot_class, String(a.pick_velocity ?? '').replace('.', ','),
+  const lines = rows.map(a => [a.move_rank || '', a.article, a.name, pickLabel(a.slot_class), String(a.pick_velocity ?? '').replace('.', ','),
     a.loc_original, a.loc, a.recommended_zone, a.needs_location ? 'Placera' : (SLOT_DIR[a.move_direction]?.label || ''),
     a.move_top ? 'Ja' : '', a.move_reason].map(esc).join(';'));
   const blob = new Blob(['﻿' + [head.join(';'), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
@@ -2144,9 +2150,9 @@ function SlottingTab({ data }) {
       )}
       <div className="lt-kpi-row">
         {['A', 'B', 'C', 'D'].map(c => (
-          <KpiTile key={c} label={`Plockklass ${c}`} value={fmt(counts[c] || 0)}
+          <KpiTile key={c} label={`${pickLabel(c)} plock`} value={fmt(counts[c] || 0)}
             sub={{ A: 'de första 80 % av plocken', B: 'nästa 15 %', C: 'sista 5 %', D: 'ingen förbrukning' }[c]}
-            tooltip={"Plockklass bygger på förbrukning per dag (hur ofta artikeln plockas), inte på värde.\nABC-klassen under ABC/XYZ bygger på värde och styr inköp."} />
+            tooltip={"Plockklassen (Snabb, Medel, Långsam, Ingen) bygger på förbrukning per dag, alltså hur ofta artikeln plockas. Den är inte samma sak som ABC-klassen under ABC/XYZ, som bygger på värde och styr inköp."} />
         ))}
         <KpiTile label="Rätt zon" value={placementKnown ? `${fmt(summary.correct_zone_count)}` : '—'}
           unit={placementKnown ? ` av ${fmt(summary.placed_articles)}` : null}
@@ -2228,10 +2234,10 @@ function SlottingTab({ data }) {
                       <div className="lt-slot-art">{a.name || a.article}</div>
                       <div className="lt-mono lt-subtle lt-slot-id">{a.article}{a.loc_original && a.loc_original !== 'nan' && a.loc_original !== 'Okänd' ? ` · ${a.loc_original}` : ''}</div>
                     </td>
-                    <td><span className={`lt-abc-key k${a.slot_class === 'D' ? 'C' : a.slot_class} sm`}>{a.slot_class}</span></td>
+                    <td><PickChip c={a.slot_class} /></td>
                     <td className="num lt-num">{fmtV(a.pick_velocity || 0)}</td>
                     {activeView === 'changes' ? (
-                      <td><span className="lt-num">{a.slot_class_prev} → {a.slot_class}</span>{' '}
+                      <td><span>{pickLabel(a.slot_class_prev)} → {pickLabel(a.slot_class)}</span>{' '}
                         <span className={`lt-action-type ${a.slot_class_change === 'UPP' ? 'info' : 'muted'}`}>{CHG_LABEL[a.slot_class_change]}</span></td>
                     ) : (
                       <td className="lt-slot-zone-cell">
@@ -2259,7 +2265,7 @@ function SlottingTab({ data }) {
       )}
 
       <p className="lt-hint lt-slot-method">
-        Så räknar vi: artiklarna sorteras efter förbrukning per dag. Plockklass A är de som står för de första 80 % av plocken, B nästa 15 %, C resten och D saknar förbrukning.
+        Så räknar vi: artiklarna sorteras efter förbrukning per dag. Plockklass Snabb är de som står för de första 80 % av plocken, Medel nästa 15 %, Långsam resten och Ingen saknar förbrukning. Plockklassen är inte samma sak som värde-ABC.
         Zonerna fylls i ordning med de snabbaste artiklarna upp till det antal platser zonen har i dag. En artikel byter klass eller zon först när den är mer än 3 % från gränsen, så att små svängningar inte ger nya flyttar.
         {summary.special_zone_articles > 0 ? ' Specialzoner som kyl och extern flyttas aldrig.' : ''}
       </p>
@@ -2919,6 +2925,7 @@ function SettingsTab({ data }) {
   const [articleOverrides, setArticleOverrides] = useState(() => loadLS('logitide-articleOverrides', {}));
   const [articleMoq, setArticleMoq] = useState(() => loadLS('logitide-articleMoq', {}));
   const [newArt, setNewArt] = useState({ art: '', lt: '', moq: '' });
+  const [healthT, setHealthT] = useState(() => loadLS('logitide-healthTargets', {}));
 
   // Sparstatus per sektion
   const [savedSection, setSavedSection] = useState(null);
@@ -2944,6 +2951,7 @@ function SettingsTab({ data }) {
     saveLS('logitide-slottingConfig', slottingConfig);
     saveLS('logitide-articleOverrides', articleOverrides);
     saveLS('logitide-articleMoq', articleMoq);
+    saveLS('logitide-healthTargets', healthT);
     setSavedSection(section);
     setTimeout(() => setSavedSection(null), 2000);
   };
@@ -3400,6 +3408,61 @@ function SettingsTab({ data }) {
         )}
       </div>
 
+      {/* ═══ SEKTION 5: Mål för riktvisaren ══════════════════════════════ */}
+      <div style={cardStyle}>
+        <div style={headerStyle(open.health !== false)} onClick={() => setOpen(o => ({ ...o, health: o.health === false }))}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: 16 }}>🎯</span>
+            <div>
+              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>Mål för riktvisaren</span>
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 1 }}>Gränser för grönt och gult i Översiktens riktvisare. Gäller vald kund. Tomt = standard.</div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <SavedBadge section="health" />
+            <span style={{ color: 'var(--text3)', fontSize: 16 }}>▾</span>
+          </div>
+        </div>
+        {open.health !== false && (
+          <div style={{ padding: '16px 20px 20px' }}>
+            {[
+              ['availability', 'Tillgänglighet', '% A-artiklar utan bristrisk', true],
+              ['capital', 'Kapital', '% av lagervärdet i överlager eller dött lager', false],
+              ['turnover', 'Lageromsättning', 'gånger per år', true],
+              ['data', 'Datakvalitet', '% av underlaget som finns', true],
+            ].map(([key, label, unit, higher]) => (
+              <div key={key} style={{ display: 'grid', gridTemplateColumns: '1fr 130px 130px', alignItems: 'end', gap: 12, padding: '10px 0', borderTop: '1px solid var(--border)' }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{label}</div>
+                  <div style={{ fontSize: 11, color: 'var(--text3)' }}>{unit} · {higher ? 'högre är bättre' : 'lägre är bättre'}</div>
+                </div>
+                {['good', 'warn'].map(lvl => (
+                  <div key={lvl}>
+                    <label style={{ ...labelStyle, marginBottom: 4 }}>{lvl === 'good' ? (higher ? 'Grönt från' : 'Grönt upp till') : (higher ? 'Gult från' : 'Gult upp till')}</label>
+                    <input style={{ ...inputStyle, textAlign: 'center' }} inputMode="decimal"
+                      placeholder={String(HEALTH_DEFAULT_TARGETS[key][lvl]).replace('.', ',')}
+                      value={healthT[key]?.[lvl] ?? ''}
+                      onChange={e => setHealthT(t => {
+                        const v = e.target.value.trim();
+                        const next = { ...t, [key]: { ...(t[key] || {}) } };
+                        if (v === '') delete next[key][lvl]; else next[key][lvl] = v;
+                        return next;
+                      })} />
+                  </div>
+                ))}
+              </div>
+            ))}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 }}>
+              <button onClick={() => setHealthT({})}
+                style={{ fontSize: 12, color: 'var(--text3)', background: 'none', border: '1px solid var(--border)', borderRadius: 6, padding: '5px 12px', cursor: 'pointer' }}>
+                Återställ standard
+              </button>
+              <SectionSaveBtn section="health" />
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* ═══ SPARA ALLT ══════════════════════════════════════════════════ */}
       <button onClick={saveAll} style={{
         width: '100%', padding: '13px 0', borderRadius: 10,
@@ -3849,6 +3912,15 @@ const cleanAiText = (t) => String(t || '')
   .replace(/\s+/g, ' ')
   .trim();
 
+// Datakontrollens AI-text som högst 3 korta punkter. Äldre analyser har bara löptext: dela den i meningar.
+function aiPoints(validation) {
+  const pts = (validation?.points || []).map(cleanAiText).filter(Boolean);
+  if (pts.length) return pts.slice(0, 3);
+  const t = cleanAiText(validation?.summary);
+  if (!t) return [];
+  return t.split(/(?<=[.!?])\s+(?=[A-ZÅÄÖ0-9])/).map(x => x.trim()).filter(Boolean).slice(0, 3);
+}
+
 // ─── Datakontroll (ersätter två banners) ──────────────────────────────────
 // Platskontroll: artiklar på en plats där saldot kan vara fel (bara en varning — beräkningen ändras inte)
 function locationCheckCsv(rows, location) {
@@ -3925,14 +3997,18 @@ function DataCheck({ validation, summary, articles = [] }) {
       `Kontrollera om saldot stämmer — om varorna finns på plats är de inte slut. ` +
       `Det gäller ${fmt(l.critical)} av de kritiska${l.order_value_sek > 0 ? ` och ${fmtKr(l.order_value_sek)} av inköpsförslaget` : ''}.`,
   }));
-  if (!validation?.summary && !items.length && !locItems.length && !gaps.length && !fileErrors.length) return null;
+  if (!validation?.summary && !aiPoints(validation).length && !items.length && !locItems.length && !gaps.length && !fileErrors.length) return null;
   const total = items.length + locItems.length;
   return (
     <div className="lt-datacheck">
       <div className="lt-datacheck-row">
         <span className="lt-eyebrow">Datakontroll</span>
         {validation?.ai_generated && <span className="lt-chip lt-chip-ai"><LtIcon name="sparkle" size={11} /> AI</span>}
-        <span className="lt-datacheck-text">{cleanAiText(validation?.summary) || `${items.length} saker att känna till om datan.`}</span>
+        <span className="lt-datacheck-text">
+          {aiPoints(validation).length > 1
+            ? <ul className="lt-datacheck-points">{aiPoints(validation).map((p, i) => <li key={i}>{p}</li>)}</ul>
+            : (aiPoints(validation)[0] || `${items.length} saker att känna till om datan.`)}
+        </span>
         {total > 0 && (
           <button className="lt-link-btn" onClick={() => setOpen(o => !o)} aria-expanded={open}>
             {open ? 'Dölj' : `${total} ${total === 1 ? 'anmärkning' : 'anmärkningar'}`}
@@ -3984,8 +4060,235 @@ function DataCheck({ validation, summary, articles = [] }) {
   );
 }
 
+// ─── Riktvisare: lagrets hälsa i fyra områden ─────────────────────────────
+// Värdena räknas i backend (health_*). Färgen räknas här mot målen, så att Marko kan sätta egna mål per kund
+// i Inställningar utan att köra om analysen. Jämförelsen hämtar samma kunds tidigare analyser från Historik.
+const HEALTH_DEFAULT_TARGETS = {
+  availability: { good: 95, warn: 85, higher_is_better: true },
+  capital: { good: 15, warn: 30, higher_is_better: false },
+  turnover: { good: 5, warn: 3, higher_is_better: true },
+  data: { good: 80, warn: 60, higher_is_better: true },
+};
+const HEALTH_TARGETS_KEY = 'logitide-healthTargets';
+function healthTargets(summary) {
+  const base = summary?.health_targets || HEALTH_DEFAULT_TARGETS;
+  const own = lsGetJSON(ck(HEALTH_TARGETS_KEY), {}) || {};
+  const out = {};
+  Object.keys(HEALTH_DEFAULT_TARGETS).forEach(k => {
+    const d = { ...HEALTH_DEFAULT_TARGETS[k], ...(base[k] || {}) };
+    const o = own[k] || {};
+    const num = (v, def) => (v === '' || v == null || Number.isNaN(Number(String(v).replace(',', '.'))) ? def : Number(String(v).replace(',', '.')));
+    out[k] = { ...d, good: num(o.good, d.good), warn: num(o.warn, d.warn), own: o.good != null || o.warn != null };
+  });
+  return out;
+}
+function healthLevel(v, t) {
+  if (v == null || !t) return null;
+  if (t.higher_is_better) return v >= t.good ? 'good' : v >= t.warn ? 'warn' : 'bad';
+  return v <= t.good ? 'good' : v <= t.warn ? 'warn' : 'bad';
+}
+// Talen för de fyra områdena. Äldre analyser saknar en del: då räknas det som går ur summeringen.
+function healthValues(s) {
+  if (!s) return {};
+  const total = s.total_stock_value_sek || 0;
+  const capital = s.health_capital_bad_pct != null ? s.health_capital_bad_pct
+    : (s.has_cost_data && total > 0 ? Math.round(((s.overstock_value_sek || 0) + (s.dead_stock_value_sek || 0)) / total * 1000) / 10 : null);
+  const availability = s.health_availability_pct !== undefined ? s.health_availability_pct
+    : (s.a_articles_with_demand ? s.a_service_level_pct : null);
+  return { availability, capital, turnover: s.turnover ?? null, data: s.data_quality_pct ?? null };
+}
+const LEVEL_SV = { good: 'Bra', warn: 'Bevaka', bad: 'Åtgärda' };
+const LEVEL_TONE = { good: 'good', warn: 'warn', bad: 'crit' };
+const fmtDec = (v, d = 1) => (v == null ? '—' : Number(v).toLocaleString('sv-SE', { minimumFractionDigits: d, maximumFractionDigits: d }));
+const fmtShortDate = (iso) => { try { return new Date(iso).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' }); } catch { return ''; } };
+
+function useCustomerHistory(auth, customerId) {
+  const [list, setList] = useState(null);
+  useEffect(() => {
+    if (!auth?.token || !customerId) { setList(null); return; }
+    let alive = true;
+    fetch(`${API_URL}/history?customer_id=${customerId}`, { headers: { Authorization: `Bearer ${auth.token}` } })
+      .then(r => (r.ok ? r.json() : { analyses: [] }))
+      .then(d => { if (alive) setList(d.analyses || []); })
+      .catch(() => { if (alive) setList([]); });
+    return () => { alive = false; };
+  }, [auth?.token, customerId]);
+  return list;
+}
+
+function HealthTile({ area, label, value, display, unit, sub, target, prev, prevDate, series, missing, tooltip, onClick }) {
+  const level = healthLevel(value, target);
+  const tone = level ? LEVEL_TONE[level] : null;
+  const better = target?.higher_is_better;
+  const delta = value != null && prev != null ? Math.round((value - prev) * 10) / 10 : null;
+  const improved = delta == null || delta === 0 ? null : (better ? delta > 0 : delta < 0);
+  const tgtTxt = target ? `Mål ${better ? '≥' : '≤'} ${fmtDec(target.good, area === 'turnover' ? 1 : 0)}${unit ? ` ${unit.trim()}` : ''}` : '';
+  const Tag = onClick ? 'button' : 'div';
+  return (
+    <Tag className={`lt-health-tile ${tone || 'none'}${onClick ? ' is-link' : ''}`} onClick={onClick} type={onClick ? 'button' : undefined}>
+      <div className="lt-health-top">
+        <span className="lt-kpi-tile-label">{label}{tooltip && <InfoTooltip text={tooltip} />}</span>
+        {level && <span className={`lt-health-badge ${tone}`}><span className={`lt-tone-dot ${tone}`} />{LEVEL_SV[level]}</span>}
+      </div>
+      {missing ? (
+        <>
+          <div className="lt-kpi-tile-value lt-subtle">—</div>
+          <div className="lt-kpi-tile-sub">{missing}</div>
+        </>
+      ) : (
+        <>
+          <div className="lt-kpi-tile-value">{display}{unit && <span className="lt-unit">{unit}</span>}</div>
+          <div className="lt-kpi-tile-sub">{sub}</div>
+          <div className="lt-health-foot">
+            <span className="lt-subtle">{tgtTxt}{target?.own ? ' (ert mål)' : ''}</span>
+            {delta != null && (
+              <span className={`lt-health-delta ${improved == null ? '' : improved ? 'up' : 'down'}`}
+                title={`Förra analysen ${prevDate ? fmtShortDate(prevDate) : ''}: ${fmtDec(prev, area === 'turnover' ? 2 : 1)}`}>
+                {delta === 0 ? '±0' : `${delta > 0 ? '▲' : '▼'} ${fmtDec(Math.abs(delta), area === 'turnover' ? 2 : 1)}`}
+                <span className="lt-subtle"> mot {prevDate ? fmtShortDate(prevDate) : 'förra'}</span>
+              </span>
+            )}
+          </div>
+          {series && series.length >= 2 && (
+            <div className="lt-health-spark" title={series.map(p => `${fmtShortDate(p.at)}: ${fmtDec(p.v, area === 'turnover' ? 2 : 1)}`).join('\n')}>
+              <Sparkline points={series.map(p => p.v)} color={`var(--${tone === 'crit' ? 'red' : tone === 'warn' ? 'orange' : tone === 'good' ? 'green' : 'text3'})`} />
+            </div>
+          )}
+        </>
+      )}
+    </Tag>
+  );
+}
+
+// Kapitalet i en stapel: inom målet, över målet, dött lager — och det som saknas upp till säkerhetslagret
+function CapitalBar({ summary }) {
+  const inT = summary.capital_in_target_sek ?? Math.max(0, (summary.total_stock_value_sek || 0) - (summary.overstock_value_sek || 0) - (summary.dead_stock_value_sek || 0));
+  const over = summary.capital_over_sek ?? summary.overstock_value_sek ?? 0;
+  const dead = summary.capital_dead_sek ?? summary.dead_stock_value_sek ?? 0;
+  const gap = summary.below_safety_value_sek || 0;
+  const total = Math.max(1, inT + over + dead);
+  const pct = (v) => Math.round(v / total * 100);
+  const segs = [
+    { k: 'good', label: 'Inom målet', v: inT, note: `lager för högst ${summary.overstock_target_days || 180} dagar` },
+    { k: 'over', label: 'Över målet', v: over, note: 'den del av överlagret som ligger över målet' },
+    { k: 'dead', label: 'Dött lager', v: dead, note: 'saldo utan förbrukning' },
+  ];
+  const scale = total + gap;
+  return (
+    <div>
+      <div className="lt-capbar" role="img" aria-label={segs.map(s => `${s.label} ${fmtKr(s.v)}`).join(', ') + (gap ? `, saknas till säkerhetslager ${fmtKr(gap)}` : '')}>
+        {segs.filter(s => s.v > 0).map(s => (
+          <span key={s.k} className={`seg ${s.k}`} style={{ flexGrow: s.v / scale }} title={`${s.label}: ${fmtKr(s.v)} (${pct(s.v)} %)`} />
+        ))}
+        {gap > 0 && <span className="seg gap" style={{ flexGrow: gap / scale }} title={`Saknas upp till säkerhetslager: ${fmtKr(gap)}`} />}
+      </div>
+      <div className="lt-statuslegend">
+        {segs.map(s => (
+          <div key={s.k} title={s.note}>
+            <span className={`lt-tone-dot ${s.k}`} />
+            <span>{s.label}</span>
+            <b className="lt-num">{fmtKr(s.v)}</b>
+            <span className="lt-subtle lt-num">{pct(s.v)} %</span>
+          </div>
+        ))}
+        {summary.below_safety_count > 0 && (
+          <div title="Värdet som saknas för att artiklar med förbrukning ska nå sitt säkerhetslager. Det är inte kapital som finns i lagret i dag.">
+            <span className="lt-tone-dot nodata" />
+            <span>Saknas till säkerhetslager <span className="lt-subtle">({fmt(summary.below_safety_count)} art.)</span></span>
+            <b className="lt-num">{fmtKr(gap)}</b>
+            <span className="lt-subtle lt-num" />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function HealthCheck({ data, auth, onNavigate }) {
+  const { summary, abc_distribution } = data;
+  const hasCost = summary.has_cost_data;
+  const history = useCustomerHistory(auth, data.customer_id);
+  const targets = healthTargets(summary);
+  const now = healthValues(summary);
+
+  // Tidigare analyser för samma kund, äldst först (högst 12). Den aktuella analysen räknas inte som "förra".
+  const { prev, series } = React.useMemo(() => {
+    const list = (history || []).filter(h => h.summary && h.id !== data.analysis_id);
+    const older = data.analysis_id ? list.filter(h => h.id < data.analysis_id) : list;
+    const chron = [...older].reverse().slice(-11);
+    const s = {};
+    Object.keys(HEALTH_DEFAULT_TARGETS).forEach(k => {
+      const pts = chron.map(h => ({ at: h.created_at, v: healthValues(h.summary)[k] })).filter(p => p.v != null);
+      if (now[k] != null) pts.push({ at: summary.analysis_date || new Date().toISOString(), v: now[k] });
+      s[k] = pts;
+    });
+    return { prev: older[0] || null, series: s };
+  }, [history, data.analysis_id]);
+  const pv = healthValues(prev?.summary);
+
+  const lowChecks = (summary.data_checks || []).filter(c => c.share < 0.9).map(c => c.label.toLowerCase());
+  const turnA = summary.turnover_by_abc?.A;
+
+  return (
+    <section className="lt-panel lt-panel-pad lt-health">
+      <div className="lt-panel-head flat">
+        <div>
+          <div className="lt-eyebrow">Riktvisare</div>
+          <h3 className="lt-health-title">Lagrets hälsa</h3>
+        </div>
+        <span className="lt-hint">
+          {prev ? `Jämfört med förra analysen ${fmtShortDate(prev.created_at)}`
+            : data.customer_id ? (history == null ? 'Hämtar tidigare analyser …' : 'Första analysen för kunden, jämförelse visas nästa gång')
+            : 'Välj en kund för att jämföra med förra mätningen'}
+          <span className="lt-health-noprint">{' · '}<button className="lt-link-btn" onClick={() => onNavigate('settings')}>Ändra mål</button>
+          {' · '}<button className="lt-link-btn" onClick={() => window.print()} title="Skriv ut eller spara som PDF. Utskriften blir alltid ljus och utan meny, även i mörkt läge.">Skriv ut / PDF</button></span>
+        </span>
+      </div>
+      <div className="lt-health-row">
+        <HealthTile area="availability" label="Tillgänglighet" value={now.availability} display={fmtDec(now.availability)} unit=" %"
+          sub={summary.health_availability_all_pct != null ? `A-artiklar utan bristrisk · alla artiklar ${fmtDec(summary.health_availability_all_pct)} %` : 'A-artiklar utan bristrisk'}
+          target={targets.availability} prev={pv.availability} prevDate={prev?.created_at} series={series.availability}
+          missing={now.availability == null ? 'Inga A-artiklar med förbrukning' : null}
+          onClick={() => onNavigate('purchasing')}
+          tooltip={"Andel A-artiklar med förbrukning vars lager räcker över ledtiden: inte slut, tar inte slut före leverans.\nA = de artiklar som står för 80 % av förbrukningsvärdet."} />
+        <HealthTile area="capital" label="Kapital" value={now.capital} display={fmtDec(now.capital)} unit=" %"
+          sub={hasCost ? `av lagervärdet ${fmtKr(summary.total_stock_value_sek)} är överlager eller dött` : null}
+          target={targets.capital} prev={pv.capital} prevDate={prev?.created_at} series={series.capital}
+          missing={!hasCost ? 'Kräver inköpspris i filen' : null}
+          onClick={hasCost ? () => onNavigate('capital') : undefined}
+          tooltip={`Andel av lagervärdet som är kapital över målet (lager för mer än ${summary.overstock_target_days || 180} dagar) eller dött lager (ingen förbrukning). Lägre är bättre.`} />
+        <HealthTile area="turnover" label="Lageromsättning" value={now.turnover} display={fmtDec(now.turnover)} unit=" ggr/år"
+          sub={summary.turnover_days ? `≈ ${fmt(summary.turnover_days)} dagars lager${turnA != null ? ` · A-artiklar ${fmtDec(turnA)} ggr` : ''}` : null}
+          target={targets.turnover} prev={pv.turnover} prevDate={prev?.created_at} series={series.turnover}
+          missing={!hasCost ? 'Kräver inköpspris i filen' : summary.turnover === undefined ? 'Kör analysen igen för att räkna omsättningen' : now.turnover == null ? 'Inget lagervärde att räkna på' : null}
+          tooltip={"Hur många gånger per år lagret omsätts: årets förbrukning i kronor (förbrukning × 365 × inköpspris) delat med lagervärdet nu.\nArtiklar som saknar saldo, förbrukning eller pris räknas inte. Dagars lager = 365 / omsättningen."} />
+        <HealthTile area="data" label="Datakvalitet" value={now.data} display={fmtDec(now.data, 0)} unit=" %"
+          sub={lowChecks.length ? `Brister: ${lowChecks.slice(0, 2).join(', ')}${lowChecks.length > 2 ? ' m.fl.' : ''}` : 'Allt underlag finns'}
+          target={targets.data} prev={pv.data} prevDate={prev?.created_at} series={series.data}
+          missing={now.data == null ? 'Kör analysen igen för att se datakvaliteten' : null}
+          tooltip={"Snitt av fem delar, var och en som andel av artiklarna:\n" + ((summary.data_checks || []).map(c => `${c.label}: ${Math.round(c.share * 100)} %`).join('\n') || 'saldo och förbrukning, inköpspris, ledtid, lagerplats, månadshistorik')} />
+      </div>
+
+      <div className="lt-health-charts">
+        <div>
+          <div className="lt-health-chart-head">Bundet kapital {hasCost && <span className="lt-subtle lt-num">{fmtKr(summary.total_stock_value_sek)}</span>}</div>
+          {hasCost ? <CapitalBar summary={summary} /> : <p className="lt-hint">Kräver inköpspris i filen.</p>}
+        </div>
+        <div>
+          <div className="lt-health-chart-head">Lagerstatus <span className="lt-subtle lt-num">{fmt(summary.total_articles)} artiklar</span></div>
+          <StatusBar summary={summary} />
+        </div>
+        <div>
+          <div className="lt-health-chart-head">ABC efter värde <InfoTooltip text="Klassen sätts efter årsförbrukningens värde: A = de första 80 % av värdet, B = nästa 15 %, C = resten. Staplarna visar lagervärdet per klass." /></div>
+          <AbcBars dist={abc_distribution} hasCost={hasCost} total={summary.total_articles} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
 // ─── Översikt ─────────────────────────────────────────────────────────────
-function OverviewTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider, onNavigate = () => {} }) {
+function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedtider, onNavigate = () => {} }) {
   const { summary, top_actions, abc_distribution, articles, validation } = data;
   const hasCost = summary.has_cost_data;
   const hasLoc = summary.has_location_data;
@@ -4032,6 +4335,8 @@ function OverviewTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider, o
 
   return (
     <div className="tab-content lt-overview">
+      <HealthCheck data={data} auth={auth} onNavigate={onNavigate} />
+
       <section className={`lt-brief ${brief.tone}`}>
         <div className="lt-brief-main">
           <div className="lt-eyebrow">Läget just nu</div>
@@ -4105,24 +4410,7 @@ function OverviewTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider, o
         </section>
       )}
 
-      <div className="lt-two">
-        <section className="lt-panel lt-panel-pad">
-          <div className="lt-panel-head flat">
-            <h3>Lagerstatus</h3>
-            <span className="lt-hint lt-num">{fmt(summary.total_articles)} artiklar</span>
-          </div>
-          <StatusBar summary={summary} />
-        </section>
-        <section className="lt-panel lt-panel-pad">
-          <div className="lt-panel-head flat">
-            <h3>ABC-fördelning <InfoTooltip text="Klassen sätts efter årsförbrukningens värde (förbrukning × pris): A = artiklarna som står för de första 80 % av värdet, B = nästa 15 %, C = resten. Staplarna visar hur lagervärdet (saldo × pris) fördelar sig på klasserna." /></h3>
-            <span className="lt-hint">{hasCost ? 'lagervärde per klass' : 'antal artiklar per klass'}</span>
-          </div>
-          <AbcBars dist={abc_distribution} hasCost={hasCost} total={summary.total_articles} />
-          <p className="lt-hint lt-abc-note">Klass efter årsförbrukningens värde · staplarna visar lagervärdet</p>
-          <button className="lt-link-btn" style={{ marginTop: 12 }} onClick={() => onNavigate('abcxyz')}>Öppna ABC/XYZ-matrisen →</button>
-        </section>
-      </div>
+      <button className="lt-link-btn" style={{ margin: '0 0 16px' }} onClick={() => onNavigate('abcxyz')}>Öppna ABC/XYZ-matrisen →</button>
 
       <section className="section">
         <div className="section-header">
@@ -4311,7 +4599,7 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
             <ThemeToggle theme={theme} onToggle={onToggleTheme} />
           </div>
         </header>
-        {activeTab === 'overview' && <OverviewTab data={effectiveData} onNavigate={go} onLedtidChange={handleLedtidChange} ledtidOverrides={ledtidOverrides} onResetLedtider={Object.keys(ledtidOverrides).length > 0 ? handleResetLedtider : null} />}
+        {activeTab === 'overview' && <OverviewTab data={effectiveData} auth={auth} onNavigate={go} onLedtidChange={handleLedtidChange} ledtidOverrides={ledtidOverrides} onResetLedtider={Object.keys(ledtidOverrides).length > 0 ? handleResetLedtider : null} />}
         {activeTab === 'abcxyz' && <AbcXyzTab data={effectiveData} />}
         {activeTab === 'purchasing' && <PurchasingTab data={effectiveData} />}
         {activeTab === 'slotting' && <SlottingTab data={effectiveData} />}
@@ -5181,7 +5469,7 @@ function DashboardHome({ onAnalysis, onOpenAnalysis, existingData, auth, onLogou
 
   const openLatest = () => {
     const d = latest?.full_data;
-    if (d?.articles) (onOpenAnalysis || onAnalysis)({ ...d, customer_id: latest.customer_id ?? null });
+    if (d?.articles) (onOpenAnalysis || onAnalysis)({ ...d, customer_id: latest.customer_id ?? null, analysis_id: d.analysis_id ?? latest.id });
   };
 
   return (
@@ -5539,7 +5827,7 @@ function HistoryTab({ token, onLoadAnalysis }) {
       const detail = await res.json();
       const analysisData = detail.full_data || detail;
       if (analysisData && analysisData.articles) {
-        onLoadAnalysis({ ...analysisData, customer_id: detail.customer_id ?? null });
+        onLoadAnalysis({ ...analysisData, customer_id: detail.customer_id ?? null, analysis_id: analysisData.analysis_id ?? detail.id });
       } else {
         alert('Kunde inte ladda analysen — analysen saknar fullständig data.');
       }
