@@ -1492,3 +1492,8 @@ body { font-family: var(--font); letter-spacing: -0.005em; -webkit-font-smoothin
 .lt-slot-table tr.is-selected td { background: var(--accent-soft); }
 @media (max-width: 760px) { .lt-kpi-row.lt-kpi-row-3, .lt-kpi-row.lt-kpi-row-4 { grid-template-columns: 1fr; } }
 .lt-slot-table td.num, .lt-slot-table th.num { white-space: nowrap; }
+
+/* Datakontroll grupperad efter vad det påverkar */
+.lt-note-groups { display: grid; gap: 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.lt-note-group-head { font-size: 13px; margin-bottom: 6px; }
+.lt-note-group-head b { font-weight: 600; }
