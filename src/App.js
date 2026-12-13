@@ -217,7 +217,9 @@ const fmtKr = (n, hasCostData = true) => {
   if (n === 0) return '0 kr';
   return `${Math.round(n).toLocaleString('sv-SE')} kr`;
 };
-const fmtDays = (n) => n === 999 ? '∞' : `${parseFloat(n).toFixed(1)} d`;
+const fmtDays = (n) => n === 999 ? '∞' : `${Number(n).toLocaleString('sv-SE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} d`;
+// Procent på svenska: 71,3 % (komma och mellanslag före %)
+const fmtPct = (v, d = 1) => (v == null || Number.isNaN(Number(v)) ? '—' : `${Number(v).toLocaleString('sv-SE', { maximumFractionDigits: d })} %`);
 const svNum = (n, d = 1) => Number(n).toLocaleString('sv-SE', { minimumFractionDigits: 0, maximumFractionDigits: d });
 // Förbrukning i en enhet som inte avrundas till 0 (samma regel som motorn: st/dag, st/mån eller st/år)
 function fmtRate(d) {
@@ -562,7 +564,7 @@ function TrendBadge({ direction, pct, color }) {
       fontSize: 11, fontWeight: 600, color,
       background: `${color}18`, borderRadius: 4, padding: '1px 5px'
     }}>
-      {arrow} {pct}%
+      {arrow} {fmtPct(pct, 0)}
     </span>
   );
 }
@@ -989,7 +991,7 @@ function ImportWizard({ onAnalysis, onClose, auth }) {
                     <div key={i} style={s.chip}>
                       <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', flexShrink: 0 }} />
                       <span style={{ fontFamily: 'monospace' }}>{f.name}</span>
-                      <span style={{ color: '#475569', fontSize: 11 }}>{(f.size / 1024).toFixed(0)} KB</span>
+                      <span style={{ color: '#475569', fontSize: 11 }}>{Math.round(f.size / 1024).toLocaleString('sv-SE')} kB</span>
                       <span onClick={() => removeFile(i)} style={{ color: '#475569', cursor: 'pointer', fontSize: 15, lineHeight: 1 }}>×</span>
                     </div>
                   ))}
@@ -1577,7 +1579,7 @@ function ArticleTable({ articles, showExplanation = true, hasCost = true, hasLoc
                           fontWeight: ledtidOverrides[a.article] ? 700 : 400,
                         }}
                       >
-                        {Math.round(a.lead_time_days ?? 14)}d
+                        {Math.round(a.lead_time_days ?? 14)} d
                         {ledtidOverrides[a.article] && <span style={{ fontSize: 9, marginLeft: 3, color: '#6366f1' }}>✎</span>}
                       </span>
                     )}
@@ -1599,10 +1601,10 @@ function ArticleTable({ articles, showExplanation = true, hasCost = true, hasLoc
       </table>
       )}
       {!search && filtered.length > 100 && (
-        <p className="table-more">Visar 100 av {filtered.length} artiklar — sök på artikelnummer eller namn för att hitta en specifik artikel</p>
+        <p className="table-more">Visar 100 av {fmt(filtered.length)} artiklar — sök på artikelnummer eller namn för att hitta en specifik artikel</p>
       )}
       {search && filtered.length > 0 && (
-        <p className="table-more">Visar {filtered.length} träff{filtered.length !== 1 ? 'ar' : ''} på "{search}"</p>
+        <p className="table-more">Visar {fmt(filtered.length)} träff{filtered.length !== 1 ? 'ar' : ''} på "{search}"</p>
       )}
     </div>
   );
@@ -2321,7 +2323,7 @@ function CapitalTab({ data }) {
       </div>
       <div className="capital-tabs">
         <button className={`cap-tab ${tab === 'overstock' ? 'active' : ''}`} onClick={() => setTab('overstock')}>Överlager ({overstock.length})</button>
-        <button className={`cap-tab ${tab === 'order' ? 'active' : ''}`} onClick={() => setTab('order')}>Inköpsbehov ({toOrder.length})</button>
+        <button className={`cap-tab ${tab === 'order' ? 'active' : ''}`} onClick={() => setTab('order')}>Inköpsbehov ({fmt(toOrder.length)})</button>
         <button className={`cap-tab ${tab === 'dead' ? 'active' : ''}`} onClick={() => setTab('dead')}>Dött lager ({deadStock.length})</button>
       </div>
       {tab === 'overstock' && overstock.length === 0 && <p className="empty-msg">✓ Inga överlagerartiklar</p>}
@@ -2632,15 +2634,15 @@ function AbcXyzTab({ data }) {
                           }}
                           onClick={() => hasData && setSelectedCell(isSelected ? null : key)}
                         >
-                          <div style={{ fontSize: 22, fontWeight: 900, lineHeight: 1 }}>{cell.count}</div>
+                          <div style={{ fontSize: 22, fontWeight: 900, lineHeight: 1 }}>{fmt(cell.count)}</div>
                           <div style={{ fontSize: 10, color: 'var(--text3)', marginTop: 2 }}>
-                            {hasData ? `${Math.round((cell.count/totalArticles)*100)}% av art.` : '—'}
+                            {hasData ? `${Math.round((cell.count/totalArticles)*100)} % av art.` : '—'}
                           </div>
                           {hasCost && cell.value > 0 && (
                             <div style={{ fontSize: 11, fontWeight: 600, marginTop: 3 }}>{fmtKr(cell.value)}</div>
                           )}
                           {cell.critical > 0 && (
-                            <div style={{ fontSize: 10, color: '#ef4444', marginTop: 2, fontWeight: 700 }}>⚠ {cell.critical} krit.</div>
+                            <div style={{ fontSize: 10, color: '#ef4444', marginTop: 2, fontWeight: 700 }}>⚠ {fmt(cell.critical)} krit.</div>
                           )}
                         </div>
                       </td>
@@ -2664,7 +2666,7 @@ function AbcXyzTab({ data }) {
               <style>{`@keyframes fadeSlideIn { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:translateY(0); } }`}</style>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
                 <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>
-                  {selectedCell} — {selectedArts.length} artiklar
+                  {selectedCell} — {fmt(selectedArts.length)} artiklar
                   {strategy[selectedCell] && (
                     <span style={{ marginLeft: 10, fontWeight: 400, color: 'var(--text3)', fontSize: 11 }}>
                       Strategi: {strategy[selectedCell]}
@@ -2699,7 +2701,7 @@ function AbcXyzTab({ data }) {
               </table>
               {selectedArts.length > 30 && (
                 <div style={{ padding: '8px 14px', fontSize: 11, color: 'var(--text3)', borderTop: '1px solid var(--border)' }}>
-                  … och {selectedArts.length - 30} till
+                  … och {fmt(selectedArts.length - 30)} till
                 </div>
               )}
             </div>
@@ -2722,7 +2724,7 @@ function AbcXyzTab({ data }) {
                     <div style={{ flex: 1, height: 6, background: 'var(--bg3)', borderRadius: 3, overflow: 'hidden' }}>
                       <div style={{ width: `${pct}%`, height: '100%', background: abcColor2[abc], borderRadius: 3, transition: 'width 0.5s' }} />
                     </div>
-                    <span style={{ fontSize: 12, color: 'var(--text)', fontVariantNumeric: 'tabular-nums', minWidth: 24, textAlign: 'right' }}>{g.count}</span>
+                    <span style={{ fontSize: 12, color: 'var(--text)', fontVariantNumeric: 'tabular-nums', minWidth: 24, textAlign: 'right' }}>{fmt(g.count)}</span>
                     {hasCost && g.value > 0 && (
                       <span style={{ fontSize: 11, color: 'var(--text3)', minWidth: 56, textAlign: 'right' }}>{fmtKr(g.value)}</span>
                     )}
@@ -2765,7 +2767,7 @@ function AbcXyzTab({ data }) {
                 </div>
               ))}
               <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)', fontSize: 10, color: 'var(--text3)', lineHeight: 1.5 }}>
-                A = topp 80% av årsvolymsvärde · B = 80–95% · C = 95–100%
+                A = topp 80 % av årsvolymsvärde · B = 80–95 % · C = 95–100 %
               </div>
             </div>
           )}
@@ -3070,7 +3072,7 @@ function SettingsTab({ data }) {
                   onChange={e => setGlobalSettings(s => ({ ...s, serviceLevelA: parseInt(e.target.value) || 98 }))}
                   onFocus={e => e.target.style.borderColor = '#6366f1'}
                   onBlur={e => e.target.style.borderColor = 'var(--border)'} />
-                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Rekommenderat: 95–99%</div>
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Rekommenderat: 95–99 %</div>
               </div>
               <div>
                 <label style={labelStyle}>Servicenivå B-artiklar (%)</label>
@@ -3079,7 +3081,7 @@ function SettingsTab({ data }) {
                   onChange={e => setGlobalSettings(s => ({ ...s, serviceLevelB: parseInt(e.target.value) || 95 }))}
                   onFocus={e => e.target.style.borderColor = '#6366f1'}
                   onBlur={e => e.target.style.borderColor = 'var(--border)'} />
-                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Rekommenderat: 90–95%</div>
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Rekommenderat: 90–95 %</div>
               </div>
               <div>
                 <label style={labelStyle}>Servicenivå C-artiklar (%)</label>
@@ -3088,7 +3090,7 @@ function SettingsTab({ data }) {
                   onChange={e => setGlobalSettings(s => ({ ...s, serviceLevelC: parseInt(e.target.value) || 90 }))}
                   onFocus={e => e.target.style.borderColor = '#6366f1'}
                   onBlur={e => e.target.style.borderColor = 'var(--border)'} />
-                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Rekommenderat: 85–92%</div>
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>Rekommenderat: 85–92 %</div>
               </div>
               <div>
                 <label style={labelStyle}>Förbrukning från månader</label>
@@ -4881,7 +4883,7 @@ function fieldLabel(f) {
   if (m) return `Förbrukning ${LT_MONTHS[+m[1] - 1]}`;
   return f;
 }
-const fmtBytes = (b) => b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} kB`;
+const fmtBytes = (b) => b > 1048576 ? `${(b / 1048576).toLocaleString('sv-SE', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1024))} kB`;
 const fmtInt = (n) => (n == null ? '—' : Math.round(n).toLocaleString('sv-SE'));
 const LT_MAX_FILES = 5;
 const LT_MAX_BYTES = 20 * 1024 * 1024;
@@ -4944,7 +4946,7 @@ function ScoreRing({ value = 0, size = 64, stroke = 5 }) {
           strokeDasharray={c} strokeDashoffset={c * (1 - v / 100)} strokeLinecap="round"
           style={{ transition: 'stroke-dashoffset .5s ease' }} />
       </svg>
-      <div className="lt-ring-label" style={{ fontSize: size > 80 ? 22 : 15 }}>{v}%</div>
+      <div className="lt-ring-label" style={{ fontSize: size > 80 ? 22 : 15 }}>{fmtPct(v)}</div>
     </div>
   );
 }
@@ -5442,7 +5444,7 @@ function ImportStudio({ auth, onAnalysis, latest, analysisCount, onOpenLatest })
                 ['Artiklar', fmtInt(latest.summary.total_articles), ''],
                 ['Kritiska', fmtInt(latest.summary.critical), latest.summary.critical > 0 ? 'crit' : 'good'],
                 ['Att beställa', `${fmtInt(ordersOk(latest.summary))}${moqHeldCount(latest.summary) > 0 ? ` + ${fmtInt(moqHeldCount(latest.summary))} MOQ` : ''}`, ordersOk(latest.summary) > 0 ? 'warn' : ''],
-                ['A utan bristrisk', latest.summary.a_service_level_pct != null ? `${latest.summary.a_service_level_pct} %` : '—', latest.summary.a_service_level_pct >= 95 ? 'good' : 'warn'],
+                ['A utan bristrisk', latest.summary.a_service_level_pct != null ? fmtPct(latest.summary.a_service_level_pct) : '—', latest.summary.a_service_level_pct >= 95 ? 'good' : 'warn'],
                 ['Lagervärde', latest.summary.has_cost_data ? `${fmtInt(latest.summary.total_stock_value_sek / 1000)} tkr` : '—', ''],
               ].map(([l, v, c]) => (
                 <div key={l}><div className="lt-kpi-label">{l}</div><div className={`lt-kpi-value ${c}`}>{v}</div></div>
@@ -5775,8 +5777,8 @@ function HistoryDetailModal({ analysisId, token, onClose }) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 10, marginBottom: 20 }}>
                 {[
                   { label: 'Artiklar', value: fmt(s.total_articles), color: '#f1f5f9' },
-                  { label: 'Kritiska', value: s.critical ?? '—', color: s.critical > 0 ? '#ef4444' : '#22c55e' },
-                  { label: 'A utan bristrisk', value: `${s.a_service_level_pct ?? '—'}%`, color: (s.a_service_level_pct ?? 0) >= 95 ? '#22c55e' : '#f97316' },
+                  { label: 'Kritiska', value: fmt(s.critical), color: s.critical > 0 ? '#ef4444' : '#22c55e' },
+                  { label: 'A utan bristrisk', value: fmtPct(s.a_service_level_pct), color: (s.a_service_level_pct ?? 0) >= 95 ? '#22c55e' : '#f97316' },
                   { label: 'Att beställa', value: s.articles_to_order ?? '—', color: '#f97316' },
                   { label: 'Dött lager', value: s.dead_stock ?? '—', color: '#6b7280' },
                   { label: 'Överlager', value: s.overstock ?? '—', color: '#a855f7' },
@@ -5832,7 +5834,7 @@ function HistoryDetailModal({ analysisId, token, onClose }) {
                         ))}
                       </tbody>
                     </table>
-                    {articles.length > 30 && <p style={{ color: '#64748b', fontSize: 12, marginTop: 8 }}>… och {articles.length - 30} till</p>}
+                    {articles.length > 30 && <p style={{ color: '#64748b', fontSize: 12, marginTop: 8 }}>… och {fmt(articles.length - 30)} till</p>}
                   </div>
                 </>
               )}
@@ -5867,7 +5869,7 @@ function ComparePanel({ idA, idB, token, labelA, labelB, onClose }) {
     const color = neutral ? '#64748b' : improved ? '#22c55e' : '#ef4444';
     const arrow = neutral ? '→' : delta > 0 ? '▲' : '▼';
     const absVal = Math.abs(delta);
-    const fmtVal = (v) => unit === 'kr' ? `${Math.round(v).toLocaleString('sv-SE')} kr` : unit === '%' ? `${v.toFixed(1)}%` : `${Math.round(v)}`;
+    const fmtVal = (v) => unit === 'kr' ? `${Math.round(v).toLocaleString('sv-SE')} kr` : unit === '%' ? fmtPct(v) : Math.round(v).toLocaleString('sv-SE');
     return (
       <div style={{ background: '#1e293b', borderRadius: 12, padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ fontSize: 10, color: '#64748b', fontWeight: 700, letterSpacing: 0.5 }}>{label}</div>
@@ -6097,7 +6099,7 @@ function HistoryTab({ token, onLoadAnalysis }) {
         {[
           {
             label: 'A-ARTIKLAR UTAN BRISTRISK',
-            value: `${latest.summary?.a_service_level_pct ?? '—'}%`,
+            value: fmtPct(latest.summary?.a_service_level_pct),
             color: (latest.summary?.a_service_level_pct ?? 0) >= 95 ? '#22c55e' : '#f97316',
             sparkValues: slValues,
             sparkColor: '#22c55e',
@@ -6111,7 +6113,7 @@ function HistoryTab({ token, onLoadAnalysis }) {
           },
           {
             label: 'KRITISKA ARTIKLAR',
-            value: latest.summary?.critical ?? '—',
+            value: fmt(latest.summary?.critical),
             color: latest.summary?.critical > 0 ? '#ef4444' : '#22c55e',
             sparkValues: critValues,
             sparkColor: '#ef4444',
@@ -6199,7 +6201,7 @@ function HistoryTab({ token, onLoadAnalysis }) {
               <th style={{ padding: '8px 12px' }}>ARTIKLAR</th>
               <th style={{ padding: '8px 12px' }}>KRITISKA</th>
               <th style={{ padding: '8px 12px' }}>A UTAN BRISTRISK</th>
-              <th style={{ padding: '8px 12px' }}>KAPITAL</th>
+              <th style={{ padding: '8px 12px' }}>LAGERVÄRDE</th>
               <th style={{ padding: '8px 12px', textAlign: 'right' }}></th>
             </tr>
           </thead>
@@ -6222,8 +6224,8 @@ function HistoryTab({ token, onLoadAnalysis }) {
                   </td>
                   <td style={{ padding: '10px 12px', color: 'var(--text)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={h.filename || ''}>{h.filename || '—'}{scope === 'all' && h.customer_name ? <span className="lt-chip" style={{ marginLeft: 6 }}>{h.customer_name}</span> : null}</td>
                   <td style={{ padding: '10px 12px', color: 'var(--text)' }}>{fmt(h.summary?.total_articles)}</td>
-                  <td style={{ padding: '10px 12px', color: h.summary?.critical > 0 ? '#ef4444' : '#22c55e', fontWeight: 600 }}>{h.summary?.critical ?? '—'}</td>
-                  <td style={{ padding: '10px 12px', color: (h.summary?.a_service_level_pct ?? 0) >= 95 ? '#22c55e' : (h.summary?.a_service_level_pct ?? 0) >= 85 ? '#f97316' : '#ef4444', fontWeight: 600 }}>{h.summary?.a_service_level_pct ?? '—'}%</td>
+                  <td style={{ padding: '10px 12px', color: h.summary?.critical > 0 ? '#ef4444' : '#22c55e', fontWeight: 600 }}>{fmt(h.summary?.critical)}</td>
+                  <td style={{ padding: '10px 12px', color: (h.summary?.a_service_level_pct ?? 0) >= 95 ? '#22c55e' : (h.summary?.a_service_level_pct ?? 0) >= 85 ? '#f97316' : '#ef4444', fontWeight: 600 }}>{fmtPct(h.summary?.a_service_level_pct)}</td>
                   <td style={{ padding: '10px 12px', color: 'var(--text)' }}>{fmtKr(h.summary?.total_stock_value_sek) || '—'}</td>
                   <td style={{ padding: '10px 12px', textAlign: 'right' }}>
                     <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
