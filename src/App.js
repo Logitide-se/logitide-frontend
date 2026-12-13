@@ -3974,8 +3974,8 @@ function fileErrorCsv(neg, dup) {
   URL.revokeObjectURL(url);
 }
 
-function DataCheck({ validation, summary, articles = [] }) {
-  const [open, setOpen] = useState(false);
+function DataCheck({ validation, summary, articles = [], defaultOpen = false }) {
+  const [open, setOpen] = useState(defaultOpen);
   const suspect = summary.suspect_locations || [];
   const warnings = validation?.warnings || [];
   const missing = [];
@@ -4547,9 +4547,12 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
         )}
       </section>}
 
-      <DataCheck validation={validation} summary={summary} articles={articles} />
+      {/* Datakontroll och Alla artiklar har egna flikar. Översikten visar bara en rad om datan. */}
+      {data.focus && <DataCheckBanner summary={summary} articles={articles} validation={validation} onNavigate={onNavigate} />}
 
-      <div className="lt-kpi-row">
+      {!data.focus && <DataCheck validation={validation} summary={summary} articles={articles} />}
+
+      {!data.focus && <div className="lt-kpi-row">
         <KpiTile label="Kritiska brister" tone="crit" value={fmt(summary.critical)}
           sub={`${fmt(summary.watch)} bevakas${facts.outOfStock ? ` · ${fmt(facts.outOfStock)} slut i lager` : ''}`}
           onClick={() => onNavigate('purchasing')}
@@ -4584,7 +4587,7 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
           sub={hasCost ? `${fmtKr(summary.dead_stock_value_sek)} utan förbrukning` : 'artiklar utan förbrukning'}
           onClick={() => onNavigate('capital')}
           tooltip={"Saldo > 0 men ingen registrerad förbrukning. Binder kapital utan att bidra till servicenivån."} />
-      </div>
+      </div>}
 
       {!data.focus && top_actions?.length > 0 && (
         <section className="lt-panel lt-actionpanel">
@@ -4601,15 +4604,61 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
         </section>
       )}
 
-      <button className="lt-link-btn" style={{ margin: '0 0 16px' }} onClick={() => onNavigate('abcxyz')}>Öppna ABC/XYZ-matrisen →</button>
+    </div>
+  );
+}
 
+// ─── Alla artiklar (egen flik) ────────────────────────────────────────────
+function ArticlesTab({ data, onLedtidChange, ledtidOverrides, onResetLedtider }) {
+  const { summary, articles } = data;
+  return (
+    <div className="tab-content lt-overview">
       <section className="section">
         <div className="section-header">
           <h3>Alla artiklar</h3>
           <span className="badge">{fmt(summary.total_articles)} st</span>
         </div>
-        <ArticleTable articles={articles} hasCost={hasCost} hasLoc={hasLoc} onLedtidChange={onLedtidChange} ledtidOverrides={ledtidOverrides} onResetLedtider={onResetLedtider} />
+        <ArticleTable articles={articles} hasCost={summary.has_cost_data} hasLoc={summary.has_location_data}
+          onLedtidChange={onLedtidChange} ledtidOverrides={ledtidOverrides} onResetLedtider={onResetLedtider} />
       </section>
+    </div>
+  );
+}
+
+// ─── Datakontroll (egen flik) ─────────────────────────────────────────────
+function DataCheckTab({ data }) {
+  const { summary, articles, validation } = data;
+  return (
+    <div className="tab-content lt-overview">
+      <DataCheck validation={validation} summary={summary} articles={articles} defaultOpen />
+    </div>
+  );
+}
+
+// Fel i filen + saknade värden: samma tal som Datakontroll-fliken
+function dataIssueCounts(summary, articles = []) {
+  const errors = articles.filter(a => a.stock_negative).length + articles.filter(a => Number(a.dup_name_rows) > 1).length;
+  const missing = (summary.missing_stock_count || 0) + (summary.missing_demand_count || 0) + (summary.missing_price_count || 0);
+  return { errors, missing };
+}
+
+// En rad på Översikten som pekar till Datakontroll-fliken
+function DataCheckBanner({ summary, articles, onNavigate }) {
+  const { errors, missing } = dataIssueCounts(summary, articles);
+  const parts = [
+    errors > 0 ? `${fmt(errors)} fel i filen` : null,
+    missing > 0 ? `${fmt(missing)} tomma värden` : null,
+    summary.lead_time_default_count > 0 ? `ledtid saknas för ${fmt(summary.lead_time_default_count)} artiklar` : null,
+  ].filter(Boolean);
+  if (!parts.length) return null;
+  return (
+    <div className="lt-datacheck">
+      <div className="lt-datacheck-row">
+        <span className={`lt-tone-dot ${errors > 0 ? 'crit' : 'warn'}`} aria-hidden="true" />
+        <span className="lt-eyebrow">Datakontroll</span>
+        <span className="lt-datacheck-text">{parts.join(' · ')}. Siffrorna gäller det som finns i filen.</span>
+        <button className="lt-link-btn" onClick={() => onNavigate('datacheck')}>Visa datakontrollen →</button>
+      </div>
     </div>
   );
 }
@@ -4675,7 +4724,7 @@ function QualityChecks({ summary, dataQuality }) {
   );
 }
 
-const DASH_ICONS = { overview: 'home', abcxyz: 'grid', purchasing: 'trending', slotting: 'move', capital: 'money', history: 'refresh', settings: 'info' };
+const DASH_ICONS = { overview: 'home', articles: 'package', datacheck: 'check', abcxyz: 'grid', purchasing: 'trending', slotting: 'move', capital: 'money', history: 'refresh', settings: 'info' };
 
 function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoadAnalysis }) {
   const [activeTab, setActiveTab] = useState('overview');
@@ -4712,10 +4761,12 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
   const { summary } = effectiveData;
   const tabs = [
     { id: 'overview', label: 'Översikt' },
+    { id: 'articles', label: 'Alla artiklar' },
     { id: 'abcxyz', label: 'ABC/XYZ' },
     { id: 'purchasing', label: 'Inköp', badge: ordersOk(summary), tone: summary?.critical > 0 ? 'crit' : '' },
     { id: 'slotting', label: 'Slotting', badge: summary?.has_location_data ? (summary?.moves_top_closer ?? summary?.articles_to_move) : null },
     { id: 'capital', label: 'Kapital', badge: summary?.has_cost_data ? ((summary?.dead_stock || 0) + (summary?.overstock || 0)) : null },
+    { id: 'datacheck', label: 'Datakontroll', badge: dataIssueCounts(summary || {}, effectiveData.articles || []).errors || null, tone: 'crit' },
     ...(auth ? [{ id: 'history', label: 'Historik' }] : []),
     { id: 'settings', label: 'Inställningar' },
   ];
@@ -4791,6 +4842,8 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
           </div>
         </header>
         {activeTab === 'overview' && <OverviewTab data={effectiveData} auth={auth} onNavigate={go} onLedtidChange={handleLedtidChange} ledtidOverrides={ledtidOverrides} onResetLedtider={Object.keys(ledtidOverrides).length > 0 ? handleResetLedtider : null} />}
+        {activeTab === 'articles' && <ArticlesTab data={effectiveData} onLedtidChange={handleLedtidChange} ledtidOverrides={ledtidOverrides} onResetLedtider={Object.keys(ledtidOverrides).length > 0 ? handleResetLedtider : null} />}
+        {activeTab === 'datacheck' && <DataCheckTab data={effectiveData} />}
         {activeTab === 'abcxyz' && <AbcXyzTab data={effectiveData} />}
         {activeTab === 'purchasing' && <PurchasingTab data={effectiveData} />}
         {activeTab === 'slotting' && <SlottingTab data={effectiveData} />}
