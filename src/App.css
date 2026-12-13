@@ -1090,6 +1090,7 @@ body { font-family: var(--font); letter-spacing: -0.005em; -webkit-font-smoothin
 }
 .lt-brief.crit { box-shadow: inset 3px 0 0 var(--red); } .lt-brief.warn { box-shadow: inset 3px 0 0 var(--orange); }
 .lt-brief.good { box-shadow: inset 3px 0 0 var(--green); }
+.lt-brief.over { box-shadow: inset 3px 0 0 var(--purple); }
 .lt-brief h2 { font-size: 24px; font-weight: 600; letter-spacing: -0.03em; margin: 6px 0 6px; }
 .lt-brief p { margin: 0; font-size: 14px; line-height: 1.55; color: var(--text2); max-width: 70ch; }
 .lt-brief .lt-brief-second { margin-top: 6px; font-size: 13px; color: var(--text3); }
@@ -1482,3 +1483,12 @@ body { font-family: var(--font); letter-spacing: -0.005em; -webkit-font-smoothin
   .lt-focus { break-inside: auto; }
   .lt-focus .lt-panel-head, .lt-focus-start { break-after: avoid; }
 }
+
+/* Historik i samma stil som resten */
+.lt-kpi-row.lt-kpi-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.lt-kpi-row.lt-kpi-row-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.lt-good-text { color: var(--green); }
+.lt-hist-spark { margin-top: 6px; }
+.lt-slot-table tr.is-selected td { background: var(--accent-soft); }
+@media (max-width: 760px) { .lt-kpi-row.lt-kpi-row-3, .lt-kpi-row.lt-kpi-row-4 { grid-template-columns: 1fr; } }
+.lt-slot-table td.num, .lt-slot-table th.num { white-space: nowrap; }

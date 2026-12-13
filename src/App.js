@@ -2288,8 +2288,7 @@ function CapitalTab({ data }) {
   const hasCost = summary.has_cost_data;
   const overstock = articles?.filter(a => a.status === 'OVERSTOCK').sort((a, b) => b.overstock_value - a.overstock_value) || [];
   const deadStock = articles?.filter(a => a.status === 'DEAD_STOCK').sort((a, b) => b.dead_stock_value - a.dead_stock_value) || [];
-  const toOrder = articles?.filter(a => a.order_qty > 0) || [];
-  const defaultTab = overstock.length > 0 ? 'overstock' : toOrder.length > 0 ? 'order' : 'dead';
+  const defaultTab = overstock.length > 0 || deadStock.length === 0 ? 'overstock' : 'dead';
   const [tab, setTab] = useState(defaultTab);
   if (!hasCost) {
     return (
@@ -2313,73 +2312,133 @@ function CapitalTab({ data }) {
       </div>
     );
   }
+  return <CapitalView summary={summary} overstock={overstock} deadStock={deadStock} tab={tab} setTab={setTab} />;
+}
+
+// Kapital i samma stil som Inköp: rubrikmening, nyckeltal, tabell med export.
+// Alla kronor kommer från analysen (saldo × pris, överskott över målet i dagar).
+function capitalCsv(rows, kind, targetDays) {
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const num = (v, d = 0) => (v == null || Number.isNaN(Number(v)) ? '' : Number(v).toLocaleString('sv-SE', { maximumFractionDigits: d, useGrouping: false }));
+  const head = kind === 'dead'
+    ? ['Artikel', 'Benämning', 'ABC', 'Saldo (st)', 'Inköpspris (kr)', 'Lagervärde (kr)']
+    : ['Artikel', 'Benämning', 'ABC', 'Saldo (st)', 'Förbrukning (st/dag)', 'Täcktid (dagar)', `Överskott över ${targetDays} dagar (st)`, 'Över målet (kr)'];
+  const lines = [head.join(';'), ...rows.map(a => (kind === 'dead'
+    ? [esc(a.article), esc(a.name), esc(a.abc), num(a.stock), num(a.cost, 2), num(a.dead_stock_value)]
+    : [esc(a.article), esc(a.name), esc(a.abc), num(a.stock), num(a.demand_per_day, 2), num(a.coverage_days, 1),
+       num(Math.max(0, (a.stock || 0) - (a.demand_per_day || 0) * targetDays)), num(a.overstock_value)]).join(';'))];
+  const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = kind === 'dead' ? 'dott-lager.csv' : 'overlager.csv'; link.click();
+  URL.revokeObjectURL(url);
+}
+
+function CapitalView({ summary, overstock, deadStock, tab, setTab }) {
+  const [query, setQuery] = useState('');
+  const [abc, setAbc] = useState('Alla');
+  const [showAll, setShowAll] = useState(false);
+  const target = summary.overstock_target_days || 180;
+  const total = summary.total_stock_value_sek || 0;
+  const overV = summary.overstock_value_sek || 0, deadV = summary.dead_stock_value_sek || 0;
+  const badPct = total > 0 ? (overV + deadV) / total * 100 : null;
+  const noPrice = overstock.filter(a => !(a.overstock_value > 0)).length;
+  const list = (tab === 'dead' ? deadStock : overstock).filter(a =>
+    (abc === 'Alla' || a.abc === abc) &&
+    (!query || `${a.article} ${a.name || ''}`.toLowerCase().includes(query.toLowerCase())));
+  const shown = showAll ? list : list.slice(0, 100);
+  const listValue = list.reduce((sum, a) => sum + ((tab === 'dead' ? a.dead_stock_value : a.overstock_value) || 0), 0);
+  const empty = overstock.length === 0 && deadStock.length === 0;
   return (
-    <div className="tab-content">
-      <div className="kpi-grid-3">
-        <KpiCard label="LAGERVÄRDE" value={fmtKr(summary.total_stock_value_sek)} sub={`varav ${fmtKr(summary.overstock_value_sek)} överlager`} color="#a855f7" />
-        <KpiCard label="INKÖPSBEHOV" value={fmtKr(orderValueOk(summary))}
-          sub={`${fmt(ordersOk(summary))} artiklar${moqHeldCount(summary) > 0 ? ` + ${fmt(moqHeldCount(summary))} MOQ att kontrollera (${fmtKr(summary.moq_warning_value_sek)})` : ''}`} color="#3b82f6" />
-        <KpiCard label="DÖTT LAGER" value={`${fmt(summary.dead_stock)} art.`} sub={fmtKr(summary.dead_stock_value_sek)} color="#6b7280" />
-      </div>
-      <div className="capital-tabs">
-        <button className={`cap-tab ${tab === 'overstock' ? 'active' : ''}`} onClick={() => setTab('overstock')}>Överlager ({overstock.length})</button>
-        <button className={`cap-tab ${tab === 'order' ? 'active' : ''}`} onClick={() => setTab('order')}>Inköpsbehov ({fmt(toOrder.length)})</button>
-        <button className={`cap-tab ${tab === 'dead' ? 'active' : ''}`} onClick={() => setTab('dead')}>Dött lager ({deadStock.length})</button>
-      </div>
-      {tab === 'overstock' && overstock.length === 0 && <p className="empty-msg">✓ Inga överlagerartiklar</p>}
-      {tab === 'dead' && deadStock.length === 0 && <p className="empty-msg">✓ Inga dödlagerartiklar</p>}
-      <div className="capital-cards">
-        {tab === 'overstock' && overstock.map((a, i) => (
-          <div key={i} className="capital-card">
-            <div className="cap-header">
-              <span className="status-chip" style={{ background: '#a855f722', color: '#a855f7', border: '1px solid #a855f744' }}>ÖVERLAGER</span>
-              <span className="art-id">{a.article}</span>
-              <b>{a.name}</b>
-            </div>
-            {a.capital_explanation && <p className="cap-explanation">{a.capital_explanation}</p>}
-            <div className="cap-footer">
-              <span>Överskott: {fmtKr(a.overstock_value)}</span>
-              <span className="cap-value">{fmtKr(a.overstock_value)}</span>
-            </div>
+    <div className="tab-content lt-overview">
+      <section className={`lt-brief ${empty ? 'good' : 'over'}`}>
+        <div className="lt-brief-main">
+          <div className="lt-eyebrow">Kapital</div>
+          <h2>{empty ? 'Inget kapital ligger över målet' : `${fmtKr(overV + deadV)} ligger över målet`}</h2>
+          <p>
+            {[
+              overstock.length ? `${fmtKr(overV)} i överlager på ${fmt(overstock.length)} artiklar${noPrice ? ` (${fmt(noPrice)} utan pris)` : ''}` : null,
+              deadStock.length ? `${fmtKr(deadV)} i dött lager på ${fmt(deadStock.length)} artiklar` : null,
+            ].filter(Boolean).join(' och ')}{empty ? '' : '. '}
+            Lagervärdet är {fmtKr(total)}{badPct != null && !empty ? `, så ${fmtPct(badPct)} ligger över målet` : ''}.
+            {' '}Överlager = mer än {fmt(target)} dagars förbrukning i lager. Dött lager = saldo utan förbrukning.
+          </p>
+        </div>
+        {!empty && (
+          <div className="lt-po-export">
+            <button className="lt-btn lt-btn-primary lt-btn-lg" onClick={() => capitalCsv(list, tab, target)}>
+              Exportera {tab === 'dead' ? 'dött lager' : 'överlager'}
+            </button>
+            <span className="lt-hint">Excel-fil (CSV) med listan som visas</span>
           </div>
-        ))}
-        {tab === 'dead' && deadStock.map((a, i) => (
-          <div key={i} className="capital-card">
-            <div className="cap-header">
-              <span className="status-chip" style={{ background: '#6b728022', color: '#9ca3af', border: '1px solid #6b728044' }}>DÖTT LAGER</span>
-              <span className="art-id">{a.article}</span>
-              <b>{a.name}</b>
-            </div>
-            {a.capital_explanation && <p className="cap-explanation">{a.capital_explanation}</p>}
-            <div className="cap-footer">
-              <span>{fmt(a.stock)} st i lager</span>
-              <span className="cap-value">{fmtKr(a.dead_stock_value)}</span>
-            </div>
-          </div>
-        ))}
-        {tab === 'order' && (
-          <table className="article-table">
-            <thead>
-              <tr>
-                <th>ARTIKEL</th><th>ABC</th><th>SALDO</th>
-                <th>TÄCKTID</th><th>BESTÄLL</th><th>VÄRDE</th>
-              </tr>
-            </thead>
-            <tbody>
-              {toOrder.map((a, i) => (
-                <tr key={i}>
-                  <td><div className="art-name">{a.name}</div><div className="art-id">{a.article}</div></td>
-                  <td><span className="abc-chip" style={{ background: abcColor(a.abc) }}>{a.abc}</span></td>
-                  <td>{fmt(a.stock)}</td>
-                  <td style={{ color: '#ef4444' }}>{fmtDays(a.coverage_days)}</td>
-                  <td><b>{fmt(a.order_qty)} st</b>{a.moq_warning && <div className="lt-warn-text">Kontrollera MOQ</div>}</td>
-                  <td style={a.moq_warning ? { color: 'var(--text3)' } : undefined}>{fmtKr(a.order_value)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         )}
+      </section>
+
+      <div className="lt-kpi-row lt-kpi-row-4">
+        <KpiTile label="Lagervärde" value={fmtMoney(total).v} unit={fmtMoney(total).u} sub={fmtKr(total)}
+          tooltip="Saldo × inköpspris för alla artiklar med pris." />
+        <KpiTile label="Över målet" tone={LEVEL_TONE[healthLevel(badPct, healthTargets(summary).capital)] || null} value={badPct == null ? '—' : fmtDec(badPct)} unit="%"
+          sub={`${fmtKr(overV + deadV)} av lagervärdet`}
+          tooltip={"Överlager över målet + dött lager, som andel av lagervärdet.\nSamma tal och samma mål som Kapital i riktvisaren."} />
+        <KpiTile label="Överlager" tone="over" value={fmt(overstock.length)} sub={`${fmtKr(overV)} över ${fmt(target)} dagar`}
+          onClick={() => setTab('overstock')}
+          tooltip={`Kronorna är bara det som ligger över ${target} dagars förbrukning, inte hela saldot.`} />
+        <KpiTile label="Dött lager" tone="dead" value={fmt(deadStock.length)} sub={`${fmtKr(deadV)} utan förbrukning`}
+          onClick={() => setTab('dead')}
+          tooltip="Saldo > 0 men ingen förbrukning i filen. Hela lagervärdet räknas." />
       </div>
+
+      <section className="lt-panel">
+        <div className="lt-panel-head lt-po-head">
+          <div className="lt-seg" role="tablist">
+            <button role="tab" aria-selected={tab === 'overstock'} className={tab === 'overstock' ? 'is-active' : ''} onClick={() => { setTab('overstock'); setShowAll(false); }}>Överlager ({fmt(overstock.length)})</button>
+            <button role="tab" aria-selected={tab === 'dead'} className={tab === 'dead' ? 'is-active' : ''} onClick={() => { setTab('dead'); setShowAll(false); }}>Dött lager ({fmt(deadStock.length)})</button>
+          </div>
+          <div className="lt-po-filters">
+            <div className="lt-seg" aria-label="ABC-klass">
+              {['Alla', 'A', 'B', 'C'].map(c => (
+                <button key={c} className={abc === c ? 'is-active' : ''} onClick={() => setAbc(c)}>{c}</button>
+              ))}
+            </div>
+            <input className="lt-input lt-slot-search" placeholder="Sök artikel" value={query} onChange={e => setQuery(e.target.value)} aria-label="Sök" />
+          </div>
+        </div>
+        <div className="lt-po-group-head">
+          <span className="lt-hint lt-num">{fmt(list.length)} artiklar · {fmtKr(listValue)} {tab === 'dead' ? 'i dött lager' : 'över målet'} · störst först</span>
+        </div>
+        {list.length === 0 ? <p className="lt-hint" style={{ padding: '16px 20px', margin: 0 }}>Inga artiklar matchar.</p> : (
+          <div className="lt-slot-table-wrap">
+            <table className="lt-slot-table">
+              <thead>
+                {tab === 'dead'
+                  ? <tr><th>Artikel</th><th className="num">Saldo</th><th className="num">Inköpspris</th><th className="num">Lagervärde</th><th>Varför</th></tr>
+                  : <tr><th>Artikel</th><th className="num">Saldo</th><th className="num">Förbrukning</th><th className="num">Räcker</th><th className="num">Överskott</th><th className="num">Över målet</th></tr>}
+              </thead>
+              <tbody>
+                {shown.map(a => (
+                  <tr key={a.article}>
+                    <td className="lt-po-art"><b>{a.name || a.article}</b><div className="lt-mono lt-subtle lt-po-id">{a.article}{a.abc ? ` · ${a.abc}` : ''}</div></td>
+                    <td className="num lt-num">{fmt(a.stock)} st</td>
+                    {tab === 'dead' ? (<>
+                      <td className="num lt-num">{a.cost > 0 ? fmtKr(a.cost) : '—'}</td>
+                      <td className="num lt-num"><b>{fmtKr(a.dead_stock_value)}</b></td>
+                      <td className="lt-hint">{a.capital_explanation || 'Ingen förbrukning i filen'}</td>
+                    </>) : (<>
+                      <td className="num lt-num">{svNum(a.demand_per_day, 1)} st/dag</td>
+                      <td className="num lt-num">{fmt(Math.round(a.coverage_days || 0))} dagar</td>
+                      <td className="num lt-num">{fmt(Math.max(0, Math.round((a.stock || 0) - (a.demand_per_day || 0) * target)))} st</td>
+                      <td className="num lt-num"><b>{a.overstock_value > 0 ? fmtKr(a.overstock_value) : '—'}</b></td>
+                    </>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {list.length > shown.length && (
+          <div className="lt-slot-more"><button className="lt-btn lt-btn-ghost lt-btn-sm" onClick={() => setShowAll(true)}>Visa alla {fmt(list.length)}</button></div>
+        )}
+      </section>
     </div>
   );
 }
@@ -6082,11 +6141,11 @@ function HistoryTab({ token, onLoadAnalysis }) {
     }
   };
 
-  if (loading) return <div className="tab-content">{scopeBar}<p style={{ color: '#94a3b8' }}>Hämtar historik…</p></div>;
+  if (loading) return <div className="tab-content">{scopeBar}<p className="lt-hint">Hämtar historik…</p></div>;
   if (!history || !history.length) return (
     <div className="tab-content">
       {scopeBar}
-      <p style={{ color: '#94a3b8' }}>{byCustomer ? `Ingen historik för ${customer.name} ännu — analyser som körs med kunden vald sparas här.` : noCustomer ? 'Inga analyser utan kund.' : 'Ingen historik ännu — kör din första analys så sparas den här automatiskt.'}</p>
+      <p className="lt-hint">{byCustomer ? `Ingen historik för ${customer.name} ännu — analyser som körs med kunden vald sparas här.` : noCustomer ? 'Inga analyser utan kund.' : 'Ingen historik ännu — kör din första analys så sparas den här automatiskt.'}</p>
     </div>
   );
 
@@ -6135,199 +6194,114 @@ function HistoryTab({ token, onLoadAnalysis }) {
     }
   };
 
+  const targets = healthTargets(latest.summary);
+  const slTone = (v) => LEVEL_TONE[healthLevel(v, targets.availability)] || null;
+  const diffText = (d, unit, dec = 0) => {
+    if (Math.abs(d) < (dec ? 0.05 : 0.5)) return `± 0${unit} sedan förra mätningen`;
+    return `${d > 0 ? '▲' : '▼'} ${dec ? svNum(Math.abs(d), dec) : fmt(Math.abs(d))}${unit} sedan förra mätningen`;
+  };
+  const DiffLine = ({ text, improved, note }) => text
+    ? <div className={`lt-kpi-tile-sub ${text.startsWith('±') ? '' : improved ? 'lt-good-text' : 'lt-crit-text'}`}>{text}</div>
+    : (note ? <div className="lt-kpi-tile-sub">{note}</div> : null);
+  const newCalcNote = prevFile && !prevSame ? 'Ny beräkning, jämförs inte med äldre analyser' : otherFileNote;
+  const slNow = latest.summary?.a_service_level_pct, slPrev = prevSame?.summary?.a_service_level_pct;
+  const critNow = latest.summary?.critical ?? 0, critPrev = prevSame?.summary?.critical;
+  const valNow = latest.summary?.total_stock_value_sek, valPrev = prevFile?.summary?.total_stock_value_sek;
+
   return (
-    <div className="tab-content">
+    <div className="tab-content lt-overview">
       {scopeBar}
       {selectedId && (
         <HistoryDetailModal analysisId={selectedId} token={token} onClose={() => setSelectedId(null)} />
       )}
       {compareIds && (
-        <div style={{ marginBottom: 24 }}>
-          <ComparePanel {...compareIds} token={token} onClose={() => { setCompareIds(null); setCompareSelected(null); }} />
-        </div>
+        <ComparePanel {...compareIds} token={token} onClose={() => { setCompareIds(null); setCompareSelected(null); }} />
       )}
 
-      {/* Trend summary */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginBottom: 24 }}>
-        {[
-          {
-            label: 'A-ARTIKLAR UTAN BRISTRISK',
-            value: fmtPct(latest.summary?.a_service_level_pct),
-            color: (latest.summary?.a_service_level_pct ?? 0) >= 95 ? '#22c55e' : '#f97316',
-            sparkValues: slValues,
-            sparkColor: '#22c55e',
-            inverted: false,
-            diff: prevSame ? (() => {
-              const d = (latest.summary?.a_service_level_pct ?? 0) - (prevSame.summary?.a_service_level_pct ?? 0);
-              return Math.abs(d) < 0.05 ? '± 0 procentenheter' : `${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(1).replace('.', ',')} procentenheter`;
-            })() : null,
-            improved: prevSame ? latest.summary?.a_service_level_pct >= prevSame.summary?.a_service_level_pct : null,
-            note: prevFile && !prevSame ? 'Ny beräkning — jämförs inte med äldre analyser' : otherFileNote,
-          },
-          {
-            label: 'KRITISKA ARTIKLAR',
-            value: fmt(latest.summary?.critical),
-            color: latest.summary?.critical > 0 ? '#ef4444' : '#22c55e',
-            sparkValues: critValues,
-            sparkColor: '#ef4444',
-            inverted: true, // lower = better, so invert sparkline direction
-            diff: prevSame ? (() => {
-              const d = (latest.summary?.critical ?? 0) - (prevSame.summary?.critical ?? 0);
-              return d === 0 ? '± 0' : `${d < 0 ? '▼' : '▲'} ${fmt(Math.abs(d))}`;
-            })() : null,
-            improved: prevSame ? latest.summary?.critical <= prevSame.summary?.critical : null,
-            note: prevFile && !prevSame ? 'Ny beräkning — jämförs inte med äldre analyser' : otherFileNote,
-          },
-          {
-            label: 'LAGERVÄRDE',
-            value: fmtKr(latest.summary?.total_stock_value_sek) || '—',
-            color: 'var(--text)',
-            sparkValues: capValues,
-            sparkColor: '#a78bfa',
-            inverted: true, // lower capital = better
-            diff: prevFile && prevFile.summary?.total_stock_value_sek != null ? (() => {
-              const d = Math.round(((latest.summary?.total_stock_value_sek ?? 0) - (prevFile.summary?.total_stock_value_sek ?? 0)) / 1000);
-              return d === 0 ? '± 0 tkr' : `${d > 0 ? '▲' : '▼'} ${fmt(Math.abs(d))} tkr`;
-            })() : null,
-            improved: prevFile ? (latest.summary?.total_stock_value_sek ?? 0) <= (prevFile.summary?.total_stock_value_sek ?? 0) : null,
-            note: otherFileNote,
-          },
-        ].map((card, i) => (
-          <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: '14px 16px' }}>
-            <div style={{ fontSize: 10, color: '#64748b', fontWeight: 700, letterSpacing: 0.5, marginBottom: 4 }}>{card.label}</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: card.color, marginBottom: 2 }}>{card.value}</div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              {card.diff && (
-                <span style={{ fontSize: 11, color: card.improved ? '#22c55e' : '#ef4444', fontWeight: 600 }}>
-                  {card.diff} sedan föreg.
-                </span>
-              )}
-              {!card.diff && (card.note ? <span style={{ fontSize: 11, color: 'var(--text3)' }}>{card.note}</span> : <span />)}
-              {card.sparkValues.length >= 2 && (
-                <SparklineLegacy values={card.sparkValues} color={card.sparkColor} inverted={card.inverted} width={100} height={30} />
-              )}
-            </div>
-          </div>
-        ))}
+      <div className="lt-kpi-row lt-kpi-row-3">
+        <KpiTile label="A-artiklar utan bristrisk" tone={slTone(slNow)} value={slNow == null ? '—' : fmtDec(slNow)} unit={slNow == null ? null : '%'}
+          tooltip="Andel A-artiklar med förbrukning som inte riskerar brist. Färgen följer målet för tillgänglighet i riktvisaren.">
+          <DiffLine text={prevSame && slPrev != null ? diffText((slNow ?? 0) - slPrev, ' procentenheter', 1) : null}
+            improved={(slNow ?? 0) >= (slPrev ?? 0)} note={newCalcNote} />
+          {slValues.length >= 2 && <div className="lt-hist-spark"><Sparkline points={slValues} color="var(--green)" /></div>}
+        </KpiTile>
+        <KpiTile label="Kritiska artiklar" tone={critNow > 0 ? 'crit' : 'good'} value={fmt(critNow)}
+          tooltip="Artiklar som riskerar brist innan nästa leverans hinner komma.">
+          <DiffLine text={prevSame && critPrev != null ? diffText(critNow - critPrev, ' st') : null}
+            improved={critNow <= (critPrev ?? 0)} note={newCalcNote} />
+          {critValues.length >= 2 && <div className="lt-hist-spark"><Sparkline points={critValues} color="var(--red)" /></div>}
+        </KpiTile>
+        <KpiTile label="Lagervärde" value={valNow == null ? '—' : fmtMoney(valNow).v} unit={valNow == null ? null : fmtMoney(valNow).u}
+          tooltip="Saldo × inköpspris för alla artiklar med pris.">
+          <DiffLine text={prevFile && valPrev != null ? diffText(Math.round(((valNow ?? 0) - valPrev) / 1000), ' tkr') : null}
+            improved={(valNow ?? 0) <= (valPrev ?? 0)} note={otherFileNote} />
+          {capValues.length >= 2 && <div className="lt-hist-spark"><Sparkline points={capValues} color="var(--purple)" /></div>}
+        </KpiTile>
       </div>
 
-      {/* Compare helper */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-        <h3 style={{ color: 'var(--text)', margin: 0, flex: 1 }}>Analyskörningar</h3>
-        {compareSelected && (
-          <div style={{ fontSize: 12, color: '#60a5fa', background: '#1e3a5f', borderRadius: 6, padding: '4px 10px' }}>
-            ✓ Välj en andra rad för att jämföra
+      <section className="lt-panel">
+        <div className="lt-panel-head lt-po-head">
+          <h3>Analyser</h3>
+          <div className="lt-po-filters">
+            {compareSelected
+              ? <span className="lt-chip lt-chip-ai">Välj en andra rad att jämföra med</span>
+              : history.length >= 2 && <span className="lt-hint">Öppna laddar analysen. Jämför visar skillnaden mellan två analyser.</span>}
+            <button className="lt-btn lt-btn-ghost lt-btn-sm lt-crit-text" onClick={handleClearHistory} disabled={clearing}>
+              {clearing ? 'Rensar…' : 'Rensa historik'}
+            </button>
           </div>
-        )}
-        {!compareSelected && history.length >= 2 && (
-          <div style={{ fontSize: 11, color: '#64748b' }}>
-            "Öppna" laddar analysen · "Jämför" visar delta
-          </div>
-        )}
-        <button
-          onClick={handleClearHistory}
-          disabled={clearing}
-          style={{
-            background: 'transparent',
-            border: '1px solid #ef444466',
-            color: clearing ? '#64748b' : '#ef4444',
-            borderRadius: 6,
-            padding: '5px 12px',
-            fontSize: 11,
-            cursor: clearing ? 'not-allowed' : 'pointer',
-            fontWeight: 600,
-            transition: 'all 0.15s',
-          }}
-          onMouseEnter={e => { if (!clearing) { e.currentTarget.style.background = '#ef444418'; e.currentTarget.style.borderColor = '#ef4444'; }}}
-          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = '#ef444466'; }}
-        >
-          {clearing ? 'Rensar…' : 'Rensa historik'}
-        </button>
-      </div>
-
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-          <thead>
-            <tr style={{ color: 'var(--text3)', textAlign: 'left', borderBottom: '1px solid var(--border)' }}>
-              <th style={{ padding: '8px 12px' }}>DATUM</th>
-              <th style={{ padding: '8px 12px' }}>FIL</th>
-              <th style={{ padding: '8px 12px' }}>ARTIKLAR</th>
-              <th style={{ padding: '8px 12px' }}>KRITISKA</th>
-              <th style={{ padding: '8px 12px' }}>A UTAN BRISTRISK</th>
-              <th style={{ padding: '8px 12px' }}>LAGERVÄRDE</th>
-              <th style={{ padding: '8px 12px', textAlign: 'right' }}></th>
-            </tr>
-          </thead>
-          <tbody>
-            {history.map((h, i) => {
-              const isSelected = compareSelected === h.id;
-              const isOpening = openingId === h.id;
-              return (
-                <tr
-                  key={h.id}
-                  style={{
-                    borderBottom: '1px solid var(--border)',
-                    background: isSelected ? 'var(--accent-soft)' : i === 0 ? 'var(--bg3)' : 'transparent',
-                    transition: 'background 0.15s',
-                  }}
-                >
-                  <td style={{ padding: '10px 12px', color: 'var(--text2)' }}>
-                    {fmtDate(h.created_at)}
-                    {i === 0 && <span style={{ marginLeft: 6, fontSize: 10, background: '#6366f1', color: '#fff', borderRadius: 4, padding: '1px 5px' }}>SENASTE</span>}
-                  </td>
-                  <td style={{ padding: '10px 12px', color: 'var(--text)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={h.filename || ''}>{h.filename || '—'}{scope === 'all' && h.customer_name ? <span className="lt-chip" style={{ marginLeft: 6 }}>{h.customer_name}</span> : null}</td>
-                  <td style={{ padding: '10px 12px', color: 'var(--text)' }}>{fmt(h.summary?.total_articles)}</td>
-                  <td style={{ padding: '10px 12px', color: h.summary?.critical > 0 ? '#ef4444' : '#22c55e', fontWeight: 600 }}>{fmt(h.summary?.critical)}</td>
-                  <td style={{ padding: '10px 12px', color: (h.summary?.a_service_level_pct ?? 0) >= 95 ? '#22c55e' : (h.summary?.a_service_level_pct ?? 0) >= 85 ? '#f97316' : '#ef4444', fontWeight: 600 }}>{fmtPct(h.summary?.a_service_level_pct)}</td>
-                  <td style={{ padding: '10px 12px', color: 'var(--text)' }}>{fmtKr(h.summary?.total_stock_value_sek) || '—'}</td>
-                  <td style={{ padding: '10px 12px', textAlign: 'right' }}>
-                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                      {/* Öppna-knapp */}
-                      {onLoadAnalysis && (
-                        <button
-                          onClick={() => handleOpenAnalysis(h)}
-                          disabled={isOpening}
-                          style={{
-                            background: isOpening ? '#1e293b' : '#6366f1',
-                            border: 'none',
-                            color: isOpening ? '#64748b' : '#fff',
-                            borderRadius: 6,
-                            padding: '4px 12px',
-                            fontSize: 11,
-                            cursor: isOpening ? 'wait' : 'pointer',
-                            fontWeight: 600,
-                            whiteSpace: 'nowrap',
-                            minWidth: 64,
-                          }}
-                        >
-                          {isOpening ? '…' : '↗ Öppna'}
+        </div>
+        <div className="lt-slot-table-wrap">
+          <table className="lt-slot-table">
+            <thead>
+              <tr>
+                <th>Datum</th>
+                <th>Fil</th>
+                <th className="num">Artiklar</th>
+                <th className="num">Kritiska</th>
+                <th className="num">A utan bristrisk</th>
+                <th className="num">Lagervärde</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.map((h, i) => {
+                const isSelected = compareSelected === h.id;
+                const isOpening = openingId === h.id;
+                const sl = h.summary?.a_service_level_pct;
+                const tone = slTone(sl);
+                return (
+                  <tr key={h.id} className={isSelected ? 'is-selected' : ''}>
+                    <td className="lt-num" style={{ whiteSpace: 'nowrap' }}>
+                      {fmtDate(h.created_at)}
+                      {i === 0 && <span className="lt-chip lt-chip-ai" style={{ marginLeft: 6 }}>Senaste</span>}
+                    </td>
+                    <td style={{ maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={h.filename || ''}>
+                      {h.filename || '—'}{scope === 'all' && h.customer_name ? <span className="lt-chip" style={{ marginLeft: 6 }}>{h.customer_name}</span> : null}
+                    </td>
+                    <td className="num lt-num">{fmt(h.summary?.total_articles)}</td>
+                    <td className={`num lt-num ${h.summary?.critical > 0 ? 'lt-crit-text' : ''}`}><b>{fmt(h.summary?.critical)}</b></td>
+                    <td className="num lt-num">{tone && <span className={`lt-tone-dot ${tone}`} style={{ marginRight: 6 }} />}{fmtPct(sl)}</td>
+                    <td className="num lt-num">{fmtKr(h.summary?.total_stock_value_sek) || '—'}</td>
+                    <td className="num">
+                      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                        {onLoadAnalysis && (
+                          <button className="lt-btn lt-btn-secondary lt-btn-sm" onClick={() => handleOpenAnalysis(h)} disabled={isOpening}>
+                            {isOpening ? 'Öppnar…' : 'Öppna'}
+                          </button>
+                        )}
+                        <button className={`lt-btn lt-btn-sm ${isSelected ? 'lt-btn-primary' : 'lt-btn-ghost'}`} onClick={() => handleCompare(h)}>
+                          {isSelected ? 'Vald' : 'Jämför'}
                         </button>
-                      )}
-                      {/* Jämför-knapp */}
-                      <button
-                        onClick={() => handleCompare(h)}
-                        style={{
-                          background: isSelected ? '#3b82f6' : 'transparent',
-                          border: `1px solid ${isSelected ? '#3b82f6' : '#334155'}`,
-                          color: isSelected ? '#fff' : '#64748b',
-                          borderRadius: 6,
-                          padding: '4px 10px',
-                          fontSize: 11,
-                          cursor: 'pointer',
-                          fontWeight: 600,
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {isSelected ? '✓ Vald' : 'Jämför'}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }
