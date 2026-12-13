@@ -1800,17 +1800,23 @@ function PurchasingTab({ data }) {
   const groupKeys = Object.keys(groups).sort((x, y) =>
     (x === 'Utan leverantör') - (y === 'Utan leverantör') || urgency(groups[x][0]) - urgency(groups[y][0]) || x.localeCompare(y, 'sv'));
 
-  const valueOf = (list) => list.reduce((s, a) => s + qtyOf(a) * (Number(a.cost) || 0), 0);
+  // Ändrad kvantitet räknas om, annars samma ordervärde som analysen (så talet blir lika på alla sidor)
+  const valueOf = (list) => list.reduce((s, a) => s + (decisions[a.article]?.qty != null || a.order_value == null
+    ? qtyOf(a) * (Number(a.cost) || 0) : Number(a.order_value) || 0), 0);
+  const critCount = summary?.critical ?? articles.filter(a => a.status === 'CRITICAL').length;
+  const critRisk = summary?.total_risk_sek ?? articles.filter(a => a.status === 'CRITICAL').reduce((s, a) => s + (a.risk_sek || 0), 0);
   // MOQ-förslag som ger mer lager än gränsen räknas in först när de är godkända
   const moqHeld = active.filter(a => a.moq_warning && stOf(a) !== 'approved');
   const counted = active.filter(a => !(a.moq_warning && stOf(a) !== 'approved'));
+  // Utan ändrade kvantiteter eller beslut visas analysens ordervärde, samma tal som Översikt och Kapital
+  const countedValue = !summary || counted.length !== ordersOk(summary) || counted.some(a => decisions[a.article]?.qty != null)
+    ? valueOf(counted) : orderValueOk(summary);
   const todayCount = active.filter(a => a.late_days > 0 || (dayDiff(a.last_order_date) ?? 99) <= 0).length;
   const weekCount = active.filter(a => !(a.late_days > 0) && (dayDiff(a.last_order_date) ?? 99) > 0 && dayDiff(a.last_order_date) <= 7).length;
   const lateCount = active.filter(a => a.late_days > 0).length;
   const approved = active.filter(a => stOf(a) === 'approved');
   const reviewed = toOrder.filter(a => stOf(a) !== 'pending').length;
   const suppliers = new Set(active.map(a => (a.supplier || '').trim() || 'Utan leverantör')).size;
-  const lateRisk = active.filter(a => a.late_days > 0).reduce((s, a) => s + (a.risk_sek || 0), 0);
 
   const doExport = async (list, onlyApproved) => {
     setExporting(true); setExportError(null);
@@ -1844,12 +1850,12 @@ function PurchasingTab({ data }) {
   } else {
     brief = {
       tone: lateCount ? 'crit' : 'warn',
-      title: `${fmt(counted.length)} artiklar ska beställas${hasCost ? ` för ${fmtKr(valueOf(counted))}` : ''}${moqHeld.length ? ` + ${fmt(moqHeld.length)} MOQ att kontrollera` : ''}`,
+      title: `${fmt(counted.length)} artiklar ska beställas${hasCost ? ` för ${fmtKr(countedValue)}` : ''}${moqHeld.length ? ` + ${fmt(moqHeld.length)} MOQ att kontrollera` : ''}`,
       text: [
-        lateCount ? `${fmt(lateCount)} är redan för sent: de hinner ta slut innan en ny leverans kommer${hasCost && lateRisk ? ` (${fmtKr(lateRisk)} i risk)` : ''}` : null,
+        critCount ? `${fmt(critCount)} är kritiska${hasCost && critRisk ? `: förbrukning för ${fmtKr(critRisk)} täcks inte innan påfyllning kan komma` : ''}${expedite.length ? ` (${fmt(critCount - expedite.length)} i listan, ${fmt(expedite.length)} att påskynda)` : ''}` : null,
+        lateCount ? `Varav ${fmt(lateCount)} blir brist även om ni beställer idag` : null,
         todayCount - lateCount > 0 ? `${fmt(todayCount - lateCount)} till har sista beställningsdag idag` : null,
         weekCount ? `${fmt(weekCount)} inom en vecka` : null,
-        expedite.length ? `${fmt(expedite.length)} leveranser behöver påskyndas` : null,
         moqHeld.length ? `${fmt(moqHeld.length)} förslag${hasCost ? ` för ${fmtKr(valueOf(moqHeld))}` : ''} blir stora på grund av MOQ och räknas in först när du godkänt dem` : null,
       ].filter(Boolean).join('. ') + '.',
     };
@@ -1893,13 +1899,13 @@ function PurchasingTab({ data }) {
       </section>
 
       <div className="lt-kpi-row">
+        <KpiTile label="Kritiska" tone={critCount ? 'crit' : null} value={fmt(critCount)}
+          sub={critCount ? (hasCost && critRisk ? `${fmtKr(critRisk)} i risk` : 'tar slut innan ny leverans kan komma') : 'inga artiklar'}
+          tooltip={"Samma tal som i Översikten och sidhuvudet: artiklar som tar slut innan en ny leverans hinner komma.\nI risk = förbrukning som inte täcks innan påfyllning × inköpspris."} />
         <KpiTile label="Beställ idag" tone={todayCount ? 'warn' : null} value={fmt(todayCount)}
-          sub={weekCount ? `${fmt(weekCount)} till inom 7 dagar` : 'sista dag är idag eller passerad'}
-          tooltip={"Sista beställningsdag = den sista dagen du kan beställa utan att lagret tar slut:\nidag + (täcktid − ledtid). Täcktiden räknar med saldo och alla öppna order."} />
-        <KpiTile label="För sent" tone={lateCount ? 'crit' : null} value={fmt(lateCount)}
-          sub={lateCount ? 'tar slut innan ny leverans kan komma' : 'inga artiklar'}
-          tooltip={"Täcktiden är kortare än ledtiden. Även om du beställer idag blir det brist i ungefär (ledtid − täcktid) dagar.\nPåskynda leveransen eller hitta en snabbare leverantör."} />
-        <KpiTile label="Ordervärde" value={hasCost ? fmtMoney(valueOf(counted)).v : '—'} unit={hasCost ? fmtMoney(valueOf(counted)).u : null}
+          sub={[lateCount ? `varav ${fmt(lateCount)} för sent` : null, weekCount ? `${fmt(weekCount)} till inom 7 dagar` : null].filter(Boolean).join(' · ') || 'sista dag är idag eller passerad'}
+          tooltip={"Sista beställningsdag = den sista dagen du kan beställa utan att lagret tar slut:\nidag + (täcktid − ledtid). Täcktiden räknar med saldo och alla öppna order.\nFör sent = täcktiden är kortare än ledtiden: även med order idag blir det brist i ungefär (ledtid − täcktid) dagar."} />
+        <KpiTile label="Ordervärde" value={hasCost ? fmtMoney(countedValue).v : '—'} unit={hasCost ? fmtMoney(countedValue).u : null}
           sub={hasCost ? `${fmtKr(valueOf(approved))} godkänt${moqHeld.length ? ` · ${fmtKr(valueOf(moqHeld))} MOQ att kontrollera` : ''}` : 'Kräver inköpspris i filen'} />
         <KpiTile label="Leverantörer" value={fmt(suppliers)} sub={`${fmt(active.length)} orderrader`} />
         <KpiTile label="Påskynda" tone={expedite.length ? 'warn' : null} value={fmt(expedite.length)}
@@ -2308,7 +2314,7 @@ function CapitalTab({ data }) {
   return (
     <div className="tab-content">
       <div className="kpi-grid-3">
-        <KpiCard label="BUNDET KAPITAL" value={fmtKr(summary.total_stock_value_sek)} sub={`varav ${fmtKr(summary.overstock_value_sek)} överlager`} color="#a855f7" />
+        <KpiCard label="LAGERVÄRDE" value={fmtKr(summary.total_stock_value_sek)} sub={`varav ${fmtKr(summary.overstock_value_sek)} överlager`} color="#a855f7" />
         <KpiCard label="INKÖPSBEHOV" value={fmtKr(orderValueOk(summary))}
           sub={`${fmt(ordersOk(summary))} artiklar${moqHeldCount(summary) > 0 ? ` + ${fmt(moqHeldCount(summary))} MOQ att kontrollera (${fmtKr(summary.moq_warning_value_sek)})` : ''}`} color="#3b82f6" />
         <KpiCard label="DÖTT LAGER" value={`${fmt(summary.dead_stock)} art.`} sub={fmtKr(summary.dead_stock_value_sek)} color="#6b7280" />
@@ -4278,7 +4284,7 @@ function HealthCheck({ data, auth, onNavigate }) {
 
       <div className="lt-health-charts">
         <div>
-          <div className="lt-health-chart-head">Bundet kapital {hasCost && <span className="lt-subtle lt-num">{fmtKr(summary.total_stock_value_sek)}</span>}</div>
+          <div className="lt-health-chart-head">Lagervärde {hasCost && <span className="lt-subtle lt-num">{fmtKr(summary.total_stock_value_sek)}</span>}</div>
           {hasCost ? <CapitalBar summary={summary} /> : <p className="lt-hint">Kräver inköpspris i filen.</p>}
         </div>
         <div>
@@ -4374,17 +4380,24 @@ function FocusPanel({ focus, summary, onNavigate }) {
   const o = focus.order_now, a = focus.adjust_rop, r = focus.reduce;
   const whatNow = a.basis === 'säkerhetslager' ? 'säkerhetslager' : 'beställningspunkt';
   const cards = [
-    { k: 'order', tone: 'crit', n: '1', title: 'Beställ nu', tag: 'annars tar den slut', count: o.count,
+    // Samma huvudsiffror som Inköp och sidhuvudet: att beställa + MOQ att kontrollera + påskynda
+    { k: 'order', tone: 'crit', n: '1', title: 'Beställ nu', tag: 'annars tar den slut', count: o.order_ok ?? o.count,
       line: o.count === 0 ? 'Inget behöver beställas nu'
-        : hasCost ? <>{o.risk_sek > 0 && <><b className="lt-focus-red">{fmtKr(o.risk_sek)}</b> i risk · </>}ordervärde {fmtKr(o.order_value_sek)}{o.check_value_sek > 0 ? ` + ${fmtKr(o.check_value_sek)} att kontrollera` : ''}</>
-        : `${fmt(o.critical)} kritiska` },
+        : <>
+            {[o.moq_count > 0 ? `+ ${fmt(o.moq_count)} MOQ att kontrollera` : null,
+              o.expedite > 0 ? `${fmt(o.expedite)} att påskynda` : null].filter(Boolean).join(' · ')}
+            {(o.moq_count > 0 || o.expedite > 0) && <br />}
+            {hasCost
+              ? <>{(o.critical_risk_sek ?? o.risk_sek) > 0 && <><b className="lt-focus-red">{fmtKr(o.critical_risk_sek ?? o.risk_sek)}</b> i risk · </>}ordervärde {fmtKr(o.order_value_sek)}</>
+              : `${fmt(o.critical_total ?? o.critical)} kritiska`}
+          </> },
     { k: 'adjust', tone: 'warn', n: '2', title: 'Justera beställningspunkt', tag: a.basis === 'säkerhetslager' ? 'jämfört med ert säkerhetslager' : 'jämfört med ert system', count: a.basis === 'saknas' ? null : a.count,
       line: a.basis === 'saknas' ? 'Saknas i filen: se appens förslag'
         : a.count === 0 ? `Alla ${fmt(a.compared)} jämförda ligger rätt`
         : <>{fmt(a.too_low)} för låg · {fmt(a.too_high)} för hög{hasCost && <> · netto <b>{signed(a.net_sek)}</b> i lager</>}</> },
     { k: 'reduce', tone: 'over', n: '3', title: 'Minska inköp', tag: 'binder kapital', count: r.count,
       line: r.count === 0 ? 'Inga artiklar köps för mycket'
-        : hasCost ? <><b className="lt-focus-green">{fmtKr(r.free_sek)}</b> bundet nu{r.order_size > 0 ? ` · ${fmt(r.order_size)} för stora ordrar` : ''}</> : `${fmt(r.count)} artiklar` },
+        : hasCost ? <><b className="lt-focus-green">{fmtKr(r.free_sek)}</b> över målet{r.order_size > 0 ? ` · ${fmt(r.order_size)} för stora ordrar` : ''}</> : `${fmt(r.count)} artiklar` },
   ];
   const months = r.order_months || { A: 1, B: 2, C: 4 };
 
@@ -4423,7 +4436,7 @@ function FocusPanel({ focus, summary, onNavigate }) {
           { k: 'v', cls: 'r', render: x => (x.value_sek > 0 ? kr(x.value_sek) : '—') },
           { k: 'risk', cls: 'r lt-focus-red', render: x => (x.risk_sek > 0 ? kr(x.risk_sek) : '') },
         ]}
-        note={o.count > o.items.length ? <p className="lt-hint">Visar de {fmt(o.items.length)} viktigaste av {fmt(o.count)}. Hela listan finns under <button className="lt-link-btn" onClick={() => onNavigate('purchasing')}>Inköp</button>.</p> : null} />
+        note={o.count > o.items.length ? <p className="lt-hint">Visar de {fmt(o.items.length)} viktigaste av {fmt(o.count)} (att beställa, MOQ att kontrollera och påskynda). Hela listan finns under <button className="lt-link-btn" onClick={() => onNavigate('purchasing')}>Inköp</button>.</p> : null} />
 
       {a.basis === 'saknas' ? (
         <FocusTable id="justera" title="2. Justera beställningspunkt" active={tab === 'adjust'} rows={a.suggestions || []}
@@ -4455,7 +4468,7 @@ function FocusPanel({ focus, summary, onNavigate }) {
           { k: 'sug', cls: 'r lt-focus-do', render: x => x.suggested },
           { k: 'v', cls: 'r lt-focus-green', render: x => (x.value_sek != null ? kr(x.value_sek) : '—') },
         ]}
-        note={<p className="lt-hint">Bundet nu = överlager över målet + dött lager ({fmtKr(r.overstock_sek ?? r.free_sek)} + {fmtKr(r.dead_sek ?? 0)}), räknat direkt ur saldo, förbrukning och pris i filen. Överlager = lager för mer än {summary.overstock_target_days || 180} dagar; kronorna är det som ligger över. För stora ordrar visas utan kronor: filen visar hur länge ordern räcker, inte vad som går att frigöra. En order bör räcka högst {months.A} mån för A-artiklar, {months.B} för B och {months.C} för C{r.has_order_qty ? '' : '. Filen saknar orderkvantitet, så bara MOQ och överlager kontrolleras'}.</p>} />
+        note={<p className="lt-hint">Över målet = överlager + dött lager ({fmtKr(r.overstock_sek ?? r.free_sek)} + {fmtKr(r.dead_sek ?? 0)}), räknat direkt ur saldo, förbrukning och pris i filen. Överlager = lager för mer än {summary.overstock_target_days || 180} dagar; kronorna är det som ligger över. För stora ordrar visas utan kronor: filen visar hur länge ordern räcker, inte vad som går att frigöra. En order bör räcka högst {months.A} mån för A-artiklar, {months.B} för B och {months.C} för C{r.has_order_qty ? '' : '. Filen saknar orderkvantitet, så bara MOQ och överlager kontrolleras'}.</p>} />
     </section>
   );
 }
@@ -4543,11 +4556,11 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
           sub={hasCost ? `Ordervärde ${fmtKr(orderValueOk(summary))}${moqHeldCount(summary) > 0 ? ` + ${fmt(moqHeldCount(summary))} MOQ att kontrollera (${fmtKr(summary.moq_warning_value_sek)})` : ''}` : (moqHeldCount(summary) > 0 ? `+ ${fmt(moqHeldCount(summary))} MOQ att kontrollera` : 'Lägg till inköpspris för ordervärde')}
           onClick={() => onNavigate('purchasing')}
           tooltip={"Lagerpositionen (saldo + alla öppna order) är nere på beställningspunkten: förbrukning × ledtid + säkerhetslager.\nKvantiteten fyller upp till beställningspunkten + 30 dagars förbrukning, avrundat uppåt till MOQ."} />
-        <KpiTile label="Bundet kapital" value={hasCost ? cap.v : null} unit={hasCost ? cap.u : null}
+        <KpiTile label="Lagervärde" value={hasCost ? cap.v : null} unit={hasCost ? cap.u : null}
           missing={!hasCost ? 'Kräver inköpspris i filen' : null}
           sub={hasCost ? `${fmtKr(summary.total_stock_value_sek)}` : null}
           onClick={hasCost ? () => onNavigate('capital') : undefined}
-          tooltip={"Saldo × inköpspris för alla artiklar.\nÖverlager = täcktid över 365 dagar. Dött lager = saldo utan förbrukning."}>
+          tooltip={`Saldo × inköpspris för alla artiklar.\nÖverlager = täcktid över ${summary.overstock_target_days || 180} dagar. Dött lager = saldo utan förbrukning.`}>
           {hasCost && (
             <div className="lt-mini">
               <div className="lt-minibar" role="img" aria-label={`Överlager ${overPct} %, dött lager ${deadPct} %`}>
@@ -4622,7 +4635,7 @@ function ServiceLevelCard({ summary }) {
       <div className="lt-sl-foot">
         <span className={`lt-tone-dot ${tone}`} />
         {hasCounts
-          ? (risk === 0 ? `Alla ${fmt(nA)} A-artiklar klarar ledtiden` : `${fmt(risk)} av ${fmt(nA)} A-artiklar riskerar brist`)
+          ? (risk === 0 ? `Alla ${fmt(nA)} A-artiklar klarar ledtiden` : `${fmt(risk)} av ${fmt(nA)} A-artiklar med data riskerar brist`)
           : 'Kör analysen igen för att se antal'}
       </div>
       <div className="lt-sl-all lt-num">Alla artiklar: <b>{summary?.service_level_pct != null ? String(summary.service_level_pct).replace('.', ',') : '—'} %</b>
@@ -4764,13 +4777,13 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
           </div>
           <div className="lt-main-actions">
             {summary?.critical > 0 && (
-              <button className="lt-chip lt-chip-err lt-chip-btn" onClick={() => go('purchasing')}><span className="dot" />{summary.critical} kritiska</button>
+              <button className="lt-chip lt-chip-err lt-chip-btn" onClick={() => go('purchasing')}><span className="dot" />{fmt(summary.critical)} kritiska</button>
             )}
             {summary?.articles_to_order > 0 && (
               <button className="lt-chip lt-chip-warn lt-chip-btn" onClick={() => go('purchasing')}>{fmt(ordersOk(summary))} att beställa{moqHeldCount(summary) > 0 ? ` + ${fmt(moqHeldCount(summary))} MOQ` : ''}</button>
             )}
             {summary?.overstock > 0 && summary?.has_cost_data && (
-              <button className="lt-chip lt-chip-btn" onClick={() => go('capital')}>{summary.overstock} överlager</button>
+              <button className="lt-chip lt-chip-btn" onClick={() => go('capital')}>{fmt(summary.overstock)} överlager</button>
             )}
             <ThemeToggle theme={theme} onToggle={onToggleTheme} />
           </div>
@@ -5430,7 +5443,7 @@ function ImportStudio({ auth, onAnalysis, latest, analysisCount, onOpenLatest })
                 ['Kritiska', fmtInt(latest.summary.critical), latest.summary.critical > 0 ? 'crit' : 'good'],
                 ['Att beställa', `${fmtInt(ordersOk(latest.summary))}${moqHeldCount(latest.summary) > 0 ? ` + ${fmtInt(moqHeldCount(latest.summary))} MOQ` : ''}`, ordersOk(latest.summary) > 0 ? 'warn' : ''],
                 ['A utan bristrisk', latest.summary.a_service_level_pct != null ? `${latest.summary.a_service_level_pct} %` : '—', latest.summary.a_service_level_pct >= 95 ? 'good' : 'warn'],
-                ['Bundet kapital', latest.summary.has_cost_data ? `${fmtInt(latest.summary.total_stock_value_sek / 1000)} tkr` : '—', ''],
+                ['Lagervärde', latest.summary.has_cost_data ? `${fmtInt(latest.summary.total_stock_value_sek / 1000)} tkr` : '—', ''],
               ].map(([l, v, c]) => (
                 <div key={l}><div className="lt-kpi-label">{l}</div><div className={`lt-kpi-value ${c}`}>{v}</div></div>
               ))}
@@ -5767,7 +5780,7 @@ function HistoryDetailModal({ analysisId, token, onClose }) {
                   { label: 'Att beställa', value: s.articles_to_order ?? '—', color: '#f97316' },
                   { label: 'Dött lager', value: s.dead_stock ?? '—', color: '#6b7280' },
                   { label: 'Överlager', value: s.overstock ?? '—', color: '#a855f7' },
-                  { label: 'Bundet kapital', value: fmtKr(s.total_stock_value_sek) || '—', color: '#a78bfa' },
+                  { label: 'Lagervärde', value: fmtKr(s.total_stock_value_sek) || '—', color: '#a78bfa' },
                 ].map((kpi, i) => (
                   <div key={i} style={{ background: '#1e293b', borderRadius: 8, padding: '10px 12px' }}>
                     <div style={{ fontSize: 10, color: '#64748b', marginBottom: 4 }}>{kpi.label}</div>
@@ -5925,7 +5938,7 @@ function ComparePanel({ idA, idB, token, labelA, labelB, onClose }) {
             {deltaCard('Att beställa', sA.articles_to_order, sB.articles_to_order, '', true)}
             {deltaCard('Dött lager', sA.dead_stock, sB.dead_stock, '', true)}
             {deltaCard('Överlager', sA.overstock, sB.overstock, '', true)}
-            {deltaCard('Bundet kapital', sA.total_stock_value_sek, sB.total_stock_value_sek, 'kr', true)}
+            {deltaCard('Lagervärde', sA.total_stock_value_sek, sB.total_stock_value_sek, 'kr', true)}
           </div>
         );
       })()}
@@ -6111,7 +6124,7 @@ function HistoryTab({ token, onLoadAnalysis }) {
             note: prevFile && !prevSame ? 'Ny beräkning — jämförs inte med äldre analyser' : otherFileNote,
           },
           {
-            label: 'BUNDET KAPITAL',
+            label: 'LAGERVÄRDE',
             value: fmtKr(latest.summary?.total_stock_value_sek) || '—',
             color: 'var(--text)',
             sparkValues: capValues,
