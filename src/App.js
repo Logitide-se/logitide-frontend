@@ -2094,6 +2094,9 @@ function SlottingTab({ data }) {
 
   const placementKnown = summary.placement_known;
   const counts = summary.slot_class_counts || {};
+  // Samma uppdelning som Datakontroll: Ingen plock = förbrukning 0 + förbrukning saknas i filen
+  const noPickMissing = articles.filter(a => a.slot_class === 'D' && a.demand_missing).length;
+  const measuredNoDemand = articles.filter(a => a.slot_unit_measured && !a.demand_missing && !(a.demand_per_day > 0)).length;
   const zones = summary.slot_zones || [];
   const moves = articles.filter(a => a.suggest_move).sort((a, b) => (a.move_rank || 0) - (b.move_rank || 0));
   const unplaced = articles.filter(a => a.needs_location).sort((a, b) => (b.pick_velocity || 0) - (a.pick_velocity || 0));
@@ -2153,13 +2156,14 @@ function SlottingTab({ data }) {
 
       {summary.slot_unit_measured_count > 0 && (
         <p className="lt-hint" style={{ margin: '0 0 12px' }}>
-          {fmt(summary.slot_unit_measured_count)} artiklar har enhet som liter, meter eller kg. Förbrukningen säger inte hur ofta de plockas, så de har ingen plockklass och flyttas inte. Placera dem efter bedömning.
+          {fmt(summary.slot_unit_measured_count)} artiklar har enhet som liter, meter eller kg. Förbrukningen säger inte hur ofta de plockas, så de har ingen plockklass och flyttas inte. Placera dem efter bedömning.{measuredNoDemand > 0 ? ` ${fmt(measuredNoDemand)} av dem saknar förbrukning.` : ''}
         </p>
       )}
       <div className="lt-kpi-row">
         {['A', 'B', 'C', 'D'].map(c => (
           <KpiTile key={c} label={`${pickLabel(c)} plock`} value={fmt(counts[c] || 0)}
-            sub={{ A: 'de första 80 % av plocken', B: 'nästa 15 %', C: 'sista 5 %', D: 'ingen förbrukning' }[c]}
+            sub={{ A: 'de första 80 % av plocken', B: 'nästa 15 %', C: 'sista 5 %',
+              D: noPickMissing > 0 ? `${fmt((counts.D || 0) - noPickMissing)} utan förbrukning · ${fmt(noPickMissing)} saknar förbrukning i filen` : 'ingen förbrukning' }[c]}
             tooltip={"Plockklassen (Snabb, Medel, Långsam, Ingen) bygger på förbrukning per dag, alltså hur ofta artikeln plockas. Den är inte samma sak som ABC-klassen under ABC/XYZ, som bygger på värde och styr inköp."} />
         ))}
         <KpiTile label="Rätt zon" value={placementKnown ? `${fmt(summary.correct_zone_count)}` : '—'}
@@ -2250,7 +2254,7 @@ function SlottingTab({ data }) {
                     ) : (
                       <td className="lt-slot-zone-cell">
                         {a.suggest_move && <span className={`lt-action-type ${SLOT_DIR[a.move_direction]?.tone || 'muted'}`}>{SLOT_DIR[a.move_direction]?.label}</span>}
-                        <span className="lt-num">{a.suggest_move ? `${a.loc} → ${a.recommended_zone}` : `Zon ${a.recommended_zone}`}</span>
+                        <span className="lt-num">{a.suggest_move ? `${a.loc} → ${a.recommended_zone}` : a.recommended_zone ? `Zon ${a.recommended_zone}` : 'Efter bedömning'}</span>
                       </td>
                     )}
                     <td className="lt-slot-reason">{a.move_reason || (activeView === 'changes' ? `Plockas ${fmtRate(a.pick_velocity || 0)}` : '')}</td>
@@ -4033,6 +4037,23 @@ function fileErrorCsv(neg, dup) {
   URL.revokeObjectURL(url);
 }
 
+// Datakontrollens anmärkningar grupperade efter vad de påverkar
+const NOTE_GROUPS = [
+  { key: 'inkop', label: 'Påverkar inköp', hint: 'beställningsförslag, ledtid och säkerhetslager' },
+  { key: 'kapital', label: 'Påverkar kapital och ABC', hint: 'lagervärde, dött lager och ABC-klass' },
+  { key: 'slotting', label: 'Påverkar slotting', hint: 'lagerplats och plockklass' },
+  { key: 'ovrigt', label: 'Övrigt', hint: 'artikelnummer och inställningar' },
+];
+function noteGroup(text) {
+  const t = String(text || '').toLowerCase();
+  if (/^[\d\s]+artiklar saknar förbrukning \(/.test(t)) return 'kapital';
+  if (/lagerplats|lagerposition|liter, meter eller kg|slotting|plockklass|^platsen/.test(t)) return 'slotting';
+  if (/artikelnummer/.test(t)) return 'ovrigt';
+  if (/inköpspris|dött lager|döda artiklar|negativ förbrukning|uttag senaste året|lagervärde|kapital/.test(t)) return 'kapital';
+  if (/ledtid|order|leverans|säkerhetslager|beställningsförslag|moq|reserverat|förbrukning|månadshistorik|förslag|prognos|trend|kommatecken|beordrat|saldo/.test(t)) return 'inkop';
+  return 'ovrigt';
+}
+
 function DataCheck({ validation, summary, articles = [], defaultOpen = false }) {
   const [open, setOpen] = useState(defaultOpen);
   const suspect = summary.suspect_locations || [];
@@ -4129,7 +4150,20 @@ function DataCheck({ validation, summary, articles = [], defaultOpen = false }) 
           ))}
         </div>
       )}
-      {open && <ul className="lt-notes" style={{ marginTop: 8 }}>{items.map((w, i) => <li key={i}>{w}</li>)}</ul>}
+      {open && (
+        <div className="lt-note-groups">
+          {NOTE_GROUPS.map(g => {
+            const list = items.filter(w => noteGroup(w) === g.key);
+            if (!list.length) return null;
+            return (
+              <div key={g.key} className="lt-note-group">
+                <div className="lt-note-group-head"><b>{g.label}</b> <span className="lt-hint">({fmt(list.length)}) · {g.hint}</span></div>
+                <ul className="lt-notes">{list.map((w, i) => <li key={i}>{w}</li>)}</ul>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -4851,7 +4885,7 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
               aria-current={activeTab === t.id ? 'page' : undefined}>
               <Icon name={DASH_ICONS[t.id]} size={15} />
               <span>{t.label}</span>
-              {t.badge > 0 && <span className={`lt-nav-badge ${t.tone || ''}`}>{t.badge}</span>}
+              {t.badge > 0 && <span className={`lt-nav-badge ${t.tone || ''}`}>{fmt(t.badge)}</span>}
             </button>
           ))}
         </nav>
