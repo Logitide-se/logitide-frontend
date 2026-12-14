@@ -75,3 +75,4 @@
 .l3d-band.b0 { background: var(--heat-0); } .l3d-band.b1 { background: var(--heat-1); } .l3d-band.b2 { background: var(--heat-2); }
 .l3d-band.b3 { background: var(--heat-3); } .l3d-band.b4 { background: var(--heat-4); }
 .l3d-legend-note { font-size: 11px; color: var(--text3); max-width: 230px; line-height: 1.35; }
+.l3d-legend-chip { align-self: flex-start; }

@@ -1,6 +1,6 @@
 import {
   heatColor, rackPosition, toWorld, pathLength, savingPct, moveText, summary, cameraPose, aisleLabels, cellKey,
-  heatThresholds, heatBand, bandRange,
+  heatThresholds, heatBand, bandRange, freqInfo,
 } from './lager3dLogic';
 
 const L = { gangar: [1, 2, 3], sektioner: 9, gang_m: 3, sektion_m: 1, bak: 10 };
@@ -86,4 +86,11 @@ test('en enda jättehylla gör inte resten röda (det som hände med max 411,8)'
   const th = heatThresholds(vals);
   const red = vals.filter(v => heatBand(v, th) === 4).length;
   expect(red).toBe(10);
+});
+
+test('märkningen säger vilket mått slottingen bygger på', () => {
+  expect(freqInfo({ source: 'orderrader' })).toMatchObject({ basis: 'Beräknad', unit: 'rader/dag', chip: 'Beräknad på orderrader' });
+  expect(freqInfo({ source: 'forbrukning' })).toMatchObject({ basis: 'Uppskattad', unit: 'st/dag', chip: 'Uppskattad på förbrukning' });
+  // Äldre analyser utan fältet räknades på förbrukning
+  expect(freqInfo(undefined).source).toBe('forbrukning');
 });

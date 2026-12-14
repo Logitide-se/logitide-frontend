@@ -8,7 +8,7 @@ import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import {
-  SHELF_HEIGHT, LEVELS, heatThresholds, heatBand, bandRange, HEAT_BANDS, rackPosition, toWorld, cellKey, moveText, summary, cameraPose, bounds, aisleLabels,
+  SHELF_HEIGHT, LEVELS, heatThresholds, heatBand, bandRange, HEAT_BANDS, freqInfo, rackPosition, toWorld, cellKey, moveText, summary, cameraPose, bounds, aisleLabels,
 } from './lager3dLogic';
 import './Lager3D.css';
 
@@ -51,6 +51,7 @@ export default function Lager3D({ scene, pick, customer, onClose, onDownloadUsd 
   const [hoverCell, setHoverCell] = useState(null);
   const [glError, setGlError] = useState(false);
   const cells = scene.cells;
+  const fq = freqInfo(scene.frequency);
   const th = useMemo(() => heatThresholds(scene.cells.map(c => c.before)), [scene]);
   const byKey = useMemo(() => Object.fromEntries(cells.map(c => [cellKey(c), c])), [cells]);
   const sum = summary(scene, pick);
@@ -390,11 +391,12 @@ export default function Lager3D({ scene, pick, customer, onClose, onDownloadUsd 
           <div className="l3d-tip" ref={tipRef} hidden={!hc}>
             {hc && <>
               <b>Gång {hc.gang}, sektion {hc.sektion}</b>
-              <span>{nf(after ? hc.after : hc.before)} plock/dag · {HEAT_BANDS.find(b => b.band === heatBand(after ? hc.after : hc.before, th))?.label.toLowerCase()}{hc.hot_far && !after ? ' · het men långt bort' : ''}</span>
+              <span>{nf(after ? hc.after : hc.before)} {fq.unit} · {HEAT_BANDS.find(b => b.band === heatBand(after ? hc.after : hc.before, th))?.label.toLowerCase()}{hc.hot_far && !after ? ' · het men långt bort' : ''}</span>
             </>}
           </div>
           <div className="l3d-legend">
-            <span className="l3d-legend-title">Plock per dag och sektion</span>
+            <span className="l3d-legend-title">{fq.title}</span>
+            <span className={`lt-chip ${fq.basis === 'Beräknad' ? 'lt-chip-ok' : 'lt-chip-warn'} l3d-legend-chip`} title={scene.basis_note}><span className="dot" />{fq.chip}</span>
             {HEAT_BANDS.map(b => (
               <span key={b.band} className="l3d-legend-row l3d-band-row">
                 <i className={`l3d-band b${b.band}`} />
@@ -437,9 +439,10 @@ export default function Lager3D({ scene, pick, customer, onClose, onDownloadUsd 
               </div>
               <details className="l3d-how">
                 <summary>Så räknas det</summary>
-                <p>Färgen visar var sektionen ligger bland alla sektioner med plock: röd = de 10 % med mest plock per dag, orange = nästa 20 %, grå = resten. Gränserna står i förklaringen och är desamma som i värmekartan. Talen är oförändrade. {scene.basis_note}.</p>
+                <p>Plockfrekvensen är {fq.long}. Färgen visar var sektionen ligger bland alla sektioner: röd = de 10 % med högst frekvens, orange = nästa 20 %, grå = resten. Gränserna står i förklaringen och är desamma som i värmekartan. {scene.basis_note}.</p>
+                <p>Flyttarna byter de artiklar med högst frekvens utanför de 15 % platserna närmast packningen mot de lägsta på de platserna, högst 30 byten.</p>
                 <p>I dag: plocklistan i platsordning med dagens placering. Med förslaget: samma orderrader med flyttförslaget och kortaste ordning. Meter räknas längs gångarna med byte via främre eller bakre tvärgången, samma modell som under Slotting.</p>
-                <p><span className="lt-chip lt-chip-warn"><span className="dot" />{scene.basis}</span></p>
+                <p><span className={`lt-chip ${scene.basis === 'Beräknad' ? 'lt-chip-ok' : 'lt-chip-warn'}`}><span className="dot" />{scene.basis}</span></p>
               </details>
               {onDownloadUsd && (
                 <button type="button" className="lt-btn lt-btn-secondary lt-btn-sm" onClick={onDownloadUsd}>Ladda ned 3D-modell (USD)</button>
@@ -457,8 +460,8 @@ export default function Lager3D({ scene, pick, customer, onClose, onDownloadUsd 
               </div>
               {cell.hot_far && <p className="l3d-flag">Het men långt från packningen i dag</p>}
               <div className="l3d-ba">
-                <div className={!after ? 'on' : ''}><span>I dag</span><b>{nf(cell.before)}</b><small>plock/dag</small></div>
-                <div className={after ? 'on' : ''}><span>Med förslaget</span><b>{nf(cell.after)}</b><small>plock/dag</small></div>
+                <div className={!after ? 'on' : ''}><span>I dag</span><b>{nf(cell.before)}</b><small>{fq.unit}</small></div>
+                <div className={after ? 'on' : ''}><span>Med förslaget</span><b>{nf(cell.after)}</b><small>{fq.unit}</small></div>
               </div>
               <p className="lt-hint" style={{ margin: '6px 0 10px' }}>
                 {nf0(count)} artiklar {after ? 'med förslaget' : 'i dag'}
@@ -475,7 +478,7 @@ export default function Lager3D({ scene, pick, customer, onClose, onDownloadUsd 
                         <span className="l3d-loc">{it.location}</span>
                       </div>
                       <div className="l3d-right">
-                        <b>{nf(it.per_day)}</b><small>/dag</small>
+                        <b>{nf(it.per_day, fq.source === 'orderrader' ? 2 : 1)}</b><small>{fq.unit}</small>
                       </div>
                       {mt && <span className={`l3d-move ${mt.tone}`}>{mt.text}</span>}
                     </li>
