@@ -1640,3 +1640,30 @@ body { font-family: var(--font); letter-spacing: -0.005em; -webkit-font-smoothin
 .lt-model-err { color: var(--red); font-size: 13px; }
 .lt-model .lt-btn { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; }
 @media (max-width: 640px) { .lt-model { flex-direction: column; align-items: stretch; } }
+
+/* ─── Översta raden i varje flik (samma upplägg som startsidan) ─── */
+.lt-lead .lt-lead-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+.lt-lead .lt-start-head { min-width: 0; max-width: 820px; }
+.lt-lead-eyebrow { display: flex; align-items: center; gap: 8px; }
+.lt-lead-aside { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; text-align: right; }
+.lt-lead-kpis { margin: 20px 0 22px; }
+.lt-lead-kpis.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.lt-lead .lt-start-kpi { cursor: default; }
+.lt-lead .lt-start-kpi:hover { transform: none; box-shadow: none; }
+.lt-start-kpi.neutral { border-top-color: var(--border-strong); }
+.lt-start-kpi.warn { border-top-color: var(--orange); }
+.lt-start-kpi.good { border-top-color: var(--green); }
+.lt-lead-actions { margin-top: 4px; }
+.lt-start-actions .lt-start-act-static { width: 100%; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: start;
+  padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg2); color: var(--text); }
+.lt-start-num.capital { background: var(--purple); color: #fff; }
+.lt-start-num.time { background: var(--green); color: #fff; }
+.lt-lead-details { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; }
+.lt-lead-details summary { cursor: pointer; font-size: 13px; color: var(--text2); list-style: none; display: inline-flex; align-items: center; gap: 6px; }
+.lt-lead-details summary::-webkit-details-marker { display: none; }
+.lt-lead-details summary::before { content: "›"; display: inline-block; transition: transform .15s; font-size: 15px; }
+.lt-lead-details[open] summary::before { transform: rotate(90deg); }
+.lt-lead-details > div { margin-top: 8px; font-size: 13.5px; line-height: 1.6; color: var(--text2); max-width: 90ch; }
+@media (max-width: 900px) { .lt-lead .lt-lead-top { flex-direction: column; } .lt-lead-aside { align-items: flex-start; text-align: left; } }
+@media (max-width: 640px) { .lt-lead-kpis.n2 { grid-template-columns: 1fr; } .lt-start-actions .lt-start-act-static { grid-template-columns: 28px minmax(0,1fr); } }
+.lt-lead > :last-child { margin-bottom: 0; }
