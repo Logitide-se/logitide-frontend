@@ -2172,6 +2172,8 @@ function SlottingTab({ data }) {
           tooltip={"Zonerna fylls i ordning med de artiklar som plockas oftast, upp till det antal platser zonen har i dag.\nArtiklar inom 3 % från en zongräns står kvar för att undvika onödiga flyttar."} />
       </div>
 
+      <PickPanel pick={data.pick} />
+
       {placementKnown && zones.length > 0 && (
         <section className="lt-panel lt-panel-pad">
           <div className="lt-panel-head flat">
@@ -2276,8 +2278,6 @@ function SlottingTab({ data }) {
         </section>
       )}
 
-      <PickPanel pick={data.pick} />
-
       <p className="lt-hint lt-slot-method">
         Så räknar vi: artiklarna sorteras efter förbrukning per dag. Plockklass Snabb är de som står för de första 80 % av plocken, Medel nästa 15 %, Långsam resten och Ingen saknar förbrukning. Plockklassen är inte samma sak som värde-ABC.
         Zonerna fylls i ordning med de snabbaste artiklarna upp till det antal platser zonen har i dag. En artikel byter klass eller zon först när den är mer än 3 % från gränsen, så att små svängningar inte ger nya flyttar.
@@ -2287,6 +2287,51 @@ function SlottingTab({ data }) {
   );
 }
 
+
+// ─── Datakontroll: avvikelser att känna till innan resultatet visas ───────
+const ALERT_STYLE = {
+  stopp:   { label: 'Kontrollera först', color: 'var(--red)',    bg: 'var(--red-soft, rgba(239,68,68,.12))' },
+  varning: { label: 'Varning',           color: 'var(--orange)', bg: 'var(--orange-soft)' },
+  info:    { label: 'Bra att veta',      color: 'var(--text3)',  bg: 'transparent' },
+};
+function DataAlertsPanel({ alerts }) {
+  const [open, setOpen] = useState(false);
+  if (!alerts?.length) return null;
+  const main = alerts.filter(a => a.level !== 'info');
+  const shown = open ? alerts : (main.length ? main : alerts.slice(0, 1));
+  const hasStop = alerts.some(a => a.level === 'stopp');
+  return (
+    <section className="lt-panel lt-panel-pad" style={{ marginBottom: 16, borderLeft: `4px solid ${hasStop ? 'var(--red)' : 'var(--orange)'}` }}>
+      <div className="lt-panel-head flat">
+        <div>
+          <div className="lt-eyebrow">Datakontroll</div>
+          <h3 style={{ margin: 0 }}>{hasStop ? 'Kontrollera detta med kunden innan du visar resultatet' : `${alerts.length} saker att känna till om datan`}</h3>
+        </div>
+        {(alerts.length > shown.length || open) && (
+          <button className="lt-btn lt-btn-ghost lt-btn-sm" onClick={() => setOpen(v => !v)} aria-expanded={open}>
+            {open ? 'Visa färre' : `Visa alla ${alerts.length}`}
+          </button>
+        )}
+      </div>
+      <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+        {shown.map(a => {
+          const st = ALERT_STYLE[a.level] || ALERT_STYLE.info;
+          return (
+            <div key={a.key} style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: 12, alignItems: 'start' }}>
+              <span className="lt-chip" style={{ color: st.color, background: st.bg, borderColor: 'transparent', justifySelf: 'start' }}>
+                <span className="dot" />{st.label}
+              </span>
+              <div>
+                <b>{a.title}</b>
+                <div className="lt-hint" style={{ margin: '2px 0 0' }}>{a.text} <b style={{ color: 'var(--text)' }}>Gör så här:</b> {a.action}</div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 // ─── Plockrutter och gångväg (från API:ts plockmodul) ──────────────────────
 // Märkt Uppskattad: plockdagar simuleras från förbrukningen tills orderrader finns.
@@ -2309,7 +2354,7 @@ function PickPanel({ pick }) {
   ];
   const moves = pick.moves || [];
   return (
-    <section className="lt-panel lt-panel-pad" style={{ marginTop: 16 }}>
+    <section className="lt-panel lt-panel-pad" style={{ margin: '16px 0' }}>
       <div className="lt-panel-head flat" style={{ alignItems: 'center', gap: 10 }}>
         <h3 style={{ margin: 0 }}>Plockrutter och gångväg</h3>
         <BasisChip basis={pick.basis} note={pick.basis_note} />
@@ -3926,7 +3971,7 @@ const ACTION_TYPES = {
 };
 
 // ─── KPI-kort ─────────────────────────────────────────────────────────────
-function KpiTile({ label, value, unit, sub, tone, tooltip, onClick, missing, children }) {
+function KpiTile({ label, value, unit, sub, tone, tooltip, onClick, missing, children, basis }) {
   const Tag = onClick ? 'button' : 'div';
   if (missing) {
     return (
@@ -3946,6 +3991,7 @@ function KpiTile({ label, value, unit, sub, tone, tooltip, onClick, missing, chi
       </div>
       <div className="lt-kpi-tile-value">{value}{unit && <span className="lt-unit">{unit}</span>}</div>
       {sub && <div className="lt-kpi-tile-sub">{sub}</div>}
+      {basis && <div style={{ marginTop: 6 }}><BasisChip basis={basis.basis} note={basis.why} /></div>}
       {children}
     </Tag>
   );
@@ -4327,7 +4373,7 @@ function useCustomerHistory(auth, customerId) {
   return list;
 }
 
-function HealthTile({ area, label, value, display, unit, sub, target, prev, prevDate, series, missing, tooltip, onClick }) {
+function HealthTile({ area, label, value, display, unit, sub, target, prev, prevDate, series, missing, tooltip, onClick, basis }) {
   const level = healthLevel(value, target);
   const tone = level ? LEVEL_TONE[level] : null;
   const better = target?.higher_is_better;
@@ -4341,6 +4387,7 @@ function HealthTile({ area, label, value, display, unit, sub, target, prev, prev
         <span className="lt-kpi-tile-label">{label}{tooltip && <InfoTooltip text={tooltip} />}</span>
         {level && <span className={`lt-health-badge ${tone}`}><span className={`lt-tone-dot ${tone}`} />{LEVEL_SV[level]}</span>}
       </div>
+      {basis && !missing && <div style={{ margin: '2px 0 4px' }}><BasisChip basis={basis.basis} note={basis.why} /></div>}
       {missing ? (
         <>
           <div className="lt-kpi-tile-value lt-subtle">—</div>
@@ -4456,19 +4503,19 @@ function HealthCheck({ data, auth, onNavigate }) {
         </span>
       </div>
       <div className="lt-health-row">
-        <HealthTile area="availability" label="Tillgänglighet" value={now.availability} display={fmtDec(now.availability)} unit=" %"
+        <HealthTile area="availability" basis={summary.basis?.a_service_level_pct} label="Tillgänglighet" value={now.availability} display={fmtDec(now.availability)} unit=" %"
           sub={summary.health_availability_all_pct != null ? `A-artiklar utan bristrisk · alla artiklar ${fmtDec(summary.health_availability_all_pct)} %` : 'A-artiklar utan bristrisk'}
           target={targets.availability} prev={pv.availability} prevDate={prev?.created_at} series={series.availability}
           missing={now.availability == null ? 'Inga A-artiklar med förbrukning' : null}
           onClick={() => onNavigate('purchasing')}
           tooltip={"Andel A-artiklar med förbrukning vars lager räcker över ledtiden: inte slut, tar inte slut före leverans.\nA = de artiklar som står för 80 % av förbrukningsvärdet."} />
-        <HealthTile area="capital" label="Kapital" value={now.capital} display={fmtDec(now.capital)} unit=" %"
+        <HealthTile area="capital" basis={summary.basis?.overstock_value_sek} label="Kapital" value={now.capital} display={fmtDec(now.capital)} unit=" %"
           sub={hasCost ? `av lagervärdet ${fmtKr(summary.total_stock_value_sek)} är överlager eller dött` : null}
           target={targets.capital} prev={pv.capital} prevDate={prev?.created_at} series={series.capital}
           missing={!hasCost ? 'Kräver inköpspris i filen' : null}
           onClick={hasCost ? () => onNavigate('capital') : undefined}
           tooltip={`Andel av lagervärdet som är kapital över målet (lager för mer än ${summary.overstock_target_days || 180} dagar) eller dött lager (ingen förbrukning). Lägre är bättre.`} />
-        <HealthTile area="turnover" label="Lageromsättning" value={now.turnover} display={fmtDec(now.turnover)} unit=" ggr/år"
+        <HealthTile area="turnover" basis={summary.basis?.overstock_value_sek} label="Lageromsättning" value={now.turnover} display={fmtDec(now.turnover)} unit=" ggr/år"
           sub={summary.turnover_days ? `≈ ${fmt(summary.turnover_days)} dagars lager${turnA != null ? ` · A-artiklar ${fmtDec(turnA)} ggr` : ''}` : null}
           target={targets.turnover} prev={pv.turnover} prevDate={prev?.created_at} series={series.turnover}
           missing={!hasCost ? 'Kräver inköpspris i filen' : summary.turnover === undefined ? 'Kör analysen igen för att räkna omsättningen' : now.turnover == null ? 'Inget lagervärde att räkna på' : null}
@@ -4719,6 +4766,7 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
 
   return (
     <div className="tab-content lt-overview">
+      <DataAlertsPanel alerts={data.data_alerts} />
       <HealthCheck data={data} auth={auth} onNavigate={onNavigate} />
 
       {/* Fokus ersätter "Läget just nu" och åtgärdslistan. Äldre analyser utan fokus visar dem som förut. */}
@@ -4749,15 +4797,15 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
       {!data.focus && <DataCheck validation={validation} summary={summary} articles={articles} />}
 
       {!data.focus && <div className="lt-kpi-row">
-        <KpiTile label="Kritiska brister" tone="crit" value={fmt(summary.critical)}
+        <KpiTile label="Kritiska brister" basis={summary.basis?.critical} tone="crit" value={fmt(summary.critical)}
           sub={`${fmt(summary.watch)} bevakas${facts.outOfStock ? ` · ${fmt(facts.outOfStock)} slut i lager` : ''}`}
           onClick={() => onNavigate('purchasing')}
           tooltip={"Kritisk = slut i lager, tar slut innan inkommande leverans, eller saldo + inkommande räcker kortare än ledtiden.\nBevaka = lagerpositionen har nått beställningspunkten, eller täcktiden är under 2× (A), 1,5× (B), 1,2× (C) ledtiden."} />
-        <KpiTile label="Att beställa" tone="warn" value={moqHeldCount(summary) > 0 ? `${fmt(ordersOk(summary))} + ${fmt(moqHeldCount(summary))}` : fmt(ordersOk(summary))}
+        <KpiTile label="Att beställa" basis={summary.basis?.total_order_value_sek} tone="warn" value={moqHeldCount(summary) > 0 ? `${fmt(ordersOk(summary))} + ${fmt(moqHeldCount(summary))}` : fmt(ordersOk(summary))}
           sub={hasCost ? `Ordervärde ${fmtKr(orderValueOk(summary))}${moqHeldCount(summary) > 0 ? ` + ${fmt(moqHeldCount(summary))} MOQ att kontrollera (${fmtKr(summary.moq_warning_value_sek)})` : ''}` : (moqHeldCount(summary) > 0 ? `+ ${fmt(moqHeldCount(summary))} MOQ att kontrollera` : 'Lägg till inköpspris för ordervärde')}
           onClick={() => onNavigate('purchasing')}
           tooltip={"Lagerpositionen (saldo + alla öppna order) är nere på beställningspunkten: förbrukning × ledtid + säkerhetslager.\nKvantiteten fyller upp till beställningspunkten + 30 dagars förbrukning, avrundat uppåt till MOQ."} />
-        <KpiTile label="Lagervärde" value={hasCost ? cap.v : null} unit={hasCost ? cap.u : null}
+        <KpiTile label="Lagervärde" basis={summary.basis?.total_stock_value_sek} value={hasCost ? cap.v : null} unit={hasCost ? cap.u : null}
           missing={!hasCost ? 'Kräver inköpspris i filen' : null}
           sub={hasCost ? `${fmtKr(summary.total_stock_value_sek)}` : null}
           onClick={hasCost ? () => onNavigate('capital') : undefined}
@@ -4775,11 +4823,11 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
             </div>
           )}
         </KpiTile>
-        <KpiTile label="Att flytta" value={hasLoc ? fmt(summary.moves_top_closer ?? summary.articles_to_move) : null}
+        <KpiTile label="Att flytta" basis={summary.basis?.slotting} value={hasLoc ? fmt(summary.moves_top_closer ?? summary.articles_to_move) : null}
           missing={!hasLoc ? 'Kräver lagerplats i filen' : null}
           sub={summary.moves_top_closer != null ? `ger 80 % av vinsten · ${fmt(summary.articles_to_move)} totalt` : 'A-artiklar långt från plock'} onClick={hasLoc ? () => onNavigate('slotting') : undefined}
           tooltip={"Flyttar närmare plock för artiklar som plockas ofta. Antalet är de flyttar som tillsammans ger 80 % av vinsten i kortare plockväg."} />
-        <KpiTile label="Dött lager" tone="dead" value={fmt(summary.dead_stock)}
+        <KpiTile label="Dött lager" basis={summary.basis?.dead_stock_value_sek} tone="dead" value={fmt(summary.dead_stock)}
           sub={hasCost ? `${fmtKr(summary.dead_stock_value_sek)} utan förbrukning` : 'artiklar utan förbrukning'}
           onClick={() => onNavigate('capital')}
           tooltip={"Saldo > 0 men ingen registrerad förbrukning. Binder kapital utan att bidra till servicenivån."} />
