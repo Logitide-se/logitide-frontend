@@ -2333,6 +2333,107 @@ function DataAlertsPanel({ alerts }) {
   );
 }
 
+// ─── Startsida: tre nyckeltal, värmekarta, åtgärder med värde ─────────────
+function heatColor(t) {
+  // Från ytans färg till rött; kvadratrot så att svaga rutor syns
+  const a = Math.sqrt(Math.max(0, Math.min(1, t)));
+  return `color-mix(in srgb, var(--red) ${Math.round(a * 92)}%, var(--bg3))`;
+}
+
+function StartHeatmap({ h }) {
+  const hot = new Set((h.hot_far || []).map(c => `${c.gang}-${c.sektion}`));
+  return (
+    <div className="lt-start-heat">
+      <div className="lt-start-heat-grid" style={{ gridTemplateColumns: `64px repeat(${h.sektioner}, minmax(0, 1fr))` }}
+        role="img" aria-label={`Värmekarta: ${h.gangar.length} gångar och ${h.sektioner} sektioner, rött betyder många plock per dag`}>
+        {h.gangar.map((g, gi) => (
+          <React.Fragment key={g}>
+            <span className="lt-start-heat-lbl">Gång {g}</span>
+            {h.grid[gi].map((v, si) => {
+              const k = `${g}-${si + 1}`;
+              return <i key={k} className={hot.has(k) ? 'is-hot' : ''} style={{ background: heatColor(h.max ? v / h.max : 0) }}
+                title={`Gång ${g}, sektion ${si + 1}: ${nf(v, 1)} plock/dag${hot.has(k) ? ' · het men långt från packningen' : ''}`} />;
+            })}
+          </React.Fragment>
+        ))}
+      </div>
+      <div className="lt-start-heat-foot">
+        <span>Packning vid {h.depot?.toLowerCase()}</span>
+        <span className="lt-start-heat-legend">Få plock <i /> Många</span>
+        {h.hot_far_count > 0 && <span><span className="lt-start-ring" /> {fmt(h.hot_far_count)} heta rutor långt bort</span>}
+      </div>
+    </div>
+  );
+}
+
+function StartPanel({ start, onNavigate }) {
+  if (!start?.kpis) return null;
+  const h = start.heatmap;
+  const actions = start.actions || [];
+  const kpiVal = (k) => {
+    if (k.value == null) return { v: '—', u: '' };
+    if (k.unit === 'kr') return fmtMoney(k.value);
+    if (k.unit === 'h/år') return { v: nf(k.value, k.value < 100 ? 1 : 0), u: 'h/år' };
+    return { v: fmt(k.value), u: k.unit };
+  };
+  const top = actions[0];
+  return (
+    <section className="lt-panel lt-start">
+      <div className="lt-start-head">
+        <div className="lt-eyebrow">Läget</div>
+        <h2>{top ? top.title : 'Inga akuta åtgärder'}</h2>
+        {top && <p className="lt-hint" style={{ margin: 0 }}>{top.why}</p>}
+      </div>
+      <div className="lt-start-kpis">
+        {start.kpis.map(k => {
+          const v = kpiVal(k);
+          return (
+            <button key={k.key} type="button" className={`lt-start-kpi ${k.key}`} onClick={() => onNavigate(k.tab)} disabled={k.value == null}>
+              <span className="lt-start-kpi-label">{k.label}</span>
+              <span className="lt-start-kpi-value">{v.v}<small>{v.u}</small></span>
+              <span className="lt-start-kpi-sub">{k.sub}</span>
+              {k.value != null && k.basis && <BasisChip basis={k.basis.basis} note={k.basis.why} />}
+            </button>
+          );
+        })}
+      </div>
+      <div className={`lt-start-body${h ? '' : ' no-heat'}`}>
+        {h && (
+          <div>
+            <h3 className="lt-start-h3">Var plockas det?</h3>
+            <p className="lt-hint" style={{ margin: '0 0 10px' }}>
+              Varje ruta är en sektion. {h.near_quarter_share_pct != null ? <>Bara <b>{nf(h.near_quarter_share_pct, 0)} %</b> av plocken ligger i den närmaste fjärdedelen av lagret.</> : null}
+            </p>
+            <StartHeatmap h={h} />
+          </div>
+        )}
+        <div>
+          <h3 className="lt-start-h3">Gör detta först</h3>
+          {actions.length === 0 && <p className="lt-hint">Inget att åtgärda just nu.</p>}
+          <ol className="lt-start-actions">
+            {actions.map((a, i) => {
+              const val = a.value_sek != null ? fmtMoney(a.value_sek) : a.value_hours != null ? { v: nf(a.value_hours, 1), u: 'h/år' } : null;
+              return (
+                <li key={a.key}>
+                  <button type="button" onClick={() => onNavigate(a.tab)}>
+                    <span className={`lt-start-num ${a.kind}`}>{i + 1}</span>
+                    <span className="lt-start-act">
+                      <b>{a.title}</b>
+                      <span className="lt-hint">{a.why}</span>
+                      {a.basis && <BasisChip basis={a.basis.basis} note={a.basis.why} />}
+                    </span>
+                    {val && <span className="lt-start-val"><b>{val.v} <small>{val.u}</small></b><span className="lt-hint">{a.value_label}</span></span>}
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 // ─── Plockrutter och gångväg (från API:ts plockmodul) ──────────────────────
 // Märkt Uppskattad: plockdagar simuleras från förbrukningen tills orderrader finns.
 function BasisChip({ basis, note }) {
@@ -4767,6 +4868,7 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
   return (
     <div className="tab-content lt-overview">
       <DataAlertsPanel alerts={data.data_alerts} />
+      <StartPanel start={data.start} onNavigate={onNavigate} />
       <HealthCheck data={data} auth={auth} onNavigate={onNavigate} />
 
       {/* Fokus ersätter "Läget just nu" och åtgärdslistan. Äldre analyser utan fokus visar dem som förut. */}
