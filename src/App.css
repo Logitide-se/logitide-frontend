@@ -1667,3 +1667,7 @@ body { font-family: var(--font); letter-spacing: -0.005em; -webkit-font-smoothin
 @media (max-width: 900px) { .lt-lead .lt-lead-top { flex-direction: column; } .lt-lead-aside { align-items: flex-start; text-align: left; } }
 @media (max-width: 640px) { .lt-lead-kpis.n2 { grid-template-columns: 1fr; } .lt-start-actions .lt-start-act-static { grid-template-columns: 28px minmax(0,1fr); } }
 .lt-lead > :last-child { margin-bottom: 0; }
+.lt-model-btns { display: flex; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
+.lt-model-btns .lt-btn { display: inline-flex; align-items: center; gap: 6px; }
+.l3d-loading { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--bg); color: var(--text2); }
+.lt-start-noheat { margin: 0 0 12px; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 8px; }
