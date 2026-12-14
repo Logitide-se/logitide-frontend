@@ -2132,7 +2132,8 @@ function SlottingTab({ data }) {
   } else {
     brief = { title: `${fmt(summary.moves_top_closer)} ${summary.moves_top_closer === 1 ? 'flytt ger' : 'flyttar ger'} 80 % av vinsten`,
       text: `${fmt(summary.articles_to_move)} artiklar står i fel zon utifrån plockfrekvens och utrymme. ` +
-        (zoneA ? `Zon ${zoneA.zone} plockas i snitt ${fmtV(zoneA.avg_velocity)} st/dag per artikel i dag, ${fmtV(zoneA.avg_velocity_after)} efter flyttarna.` : '') };
+        (zoneA ? `Zon ${zoneA.zone} plockas i snitt ${fmtV(zoneA.avg_velocity)} st/dag per artikel i dag, ${fmtV(zoneA.avg_velocity_after)} efter flyttarna. ` : '') +
+        (data.pick?.moves?.length ? `Vill du börja smått: de ${fmt(data.pick.moves.length)} platsbytena under Plockrutter (samma som på startsidan) kortar gångvägen mest.` : '') };
   }
 
   const views = [
@@ -2556,7 +2557,10 @@ function CategoryPanel({ category }) {
           <div>
             <div className="lt-eyebrow" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>Uppspelning av {rp.months} månader <BasisChip basis={rp.basis?.basis} note={rp.basis?.why} /></div>
             <p style={{ margin: '4px 0 0' }}>
-              Med föreslagna beställningspunkter hade <b>{nf(rp.fill_rate_pct, rp.fill_rate_pct >= 99.5 ? 2 : 1)} %</b> av efterfrågan levererats direkt, och snittlagret hade varit <b>{fmtMoney(rp.avg_stock_value_sek).v} {fmtMoney(rp.avg_stock_value_sek).u}</b> mot <b>{fmtMoney(rp.current_stock_value_sek).v} {fmtMoney(rp.current_stock_value_sek).u}</b> i dag.
+              Med föreslagna beställningspunkter hade <b>{nf(rp.fill_rate_pct, rp.fill_rate_pct >= 99.5 ? 2 : 1)} %</b> av efterfrågan levererats direkt.
+            </p>
+            <p className="lt-hint" style={{ margin: '2px 0 0' }}>
+              Uppspelningen kontrollerar servicen, inte kronorna. Vad som kan frigöras, nu och med ny styrning, visas steg för steg under Kapital.
             </p>
             <p className="lt-hint" style={{ margin: '2px 0 0' }}>{fmt(rp.articles_with_stockout)} av {fmt(rp.articles)} artiklar hade minst en dag med brist.</p>
           </div>
@@ -2674,6 +2678,11 @@ function StartPanel({ start, onNavigate }) {
               <span className="lt-start-kpi-label">{k.label}</span>
               <span className="lt-start-kpi-value">{v.v}<small>{v.u}</small></span>
               <span className="lt-start-kpi-sub">{k.sub}</span>
+              {k.potential_sek != null && (
+                <span className="lt-start-kpi-sub" title={k.potential_basis?.why}>
+                  Upp till <b>{fmtMoney(k.potential_sek).v} {fmtMoney(k.potential_sek).u}</b> med ny styrning (uppskattat)
+                </span>
+              )}
               {k.value != null && k.basis && <BasisChip basis={k.basis.basis} note={k.basis.why} />}
             </button>
           );
@@ -2848,7 +2857,69 @@ function CapitalTab({ data }) {
       </div>
     );
   }
-  return <CapitalView summary={summary} overstock={overstock} deadStock={deadStock} tab={tab} setTab={setTab} />;
+  return <CapitalView summary={summary} overstock={overstock} deadStock={deadStock} tab={tab} setTab={setTab}
+    bridge={data.start?.capital_bridge} />;
+}
+
+// Från dagens lager till målnivån, steg för steg (vattenfall). Talen kommer från motorn (start.capital_bridge):
+// dött lager och överlager är samma kronor som överallt annars; stegen efter är uppskattade och nettot räknas.
+function CapitalBridge({ b }) {
+  const steps = [
+    { label: 'Lager i dag', kind: 'total', v: b.today_sek },
+    { label: 'Dött lager', kind: 'down', v: b.dead_sek, sure: true },
+    { label: 'Överlager över målet', kind: 'down', v: b.overstock_sek, sure: true },
+    { label: 'Över målnivån', kind: 'down', v: b.above_target_sek },
+    { label: 'Påfyllnad där det fattas', kind: 'up', v: b.below_target_sek },
+    { label: 'Målnivå', kind: 'total', v: b.target_sek },
+  ];
+  let level = 0;
+  const bars = steps.map(st => {
+    if (st.kind === 'total') { level = st.v; return { ...st, from: 0, to: st.v }; }
+    const from = level; level = st.kind === 'down' ? level - st.v : level + st.v;
+    return { ...st, from, to: level };
+  });
+  const max = Math.max(...bars.map(x => Math.max(x.from, x.to)), 1);
+  const W = 760, H = 250, top = 28, bottom = 56, colW = W / bars.length, bw = colW * 0.56;
+  const y = (v) => top + (1 - v / max) * (H - top - bottom);
+  const color = (x) => x.kind === 'total' ? 'var(--text-muted, #8a8f98)'
+    : x.kind === 'up' ? '#e5484d' : x.sure ? '#30a46c' : 'rgba(48,164,108,.18)';
+  const m = (v) => `${fmtMoney(v).v} ${fmtMoney(v).u}`;
+  return (
+    <section className="lt-panel" style={{ marginBottom: 16, padding: 20 }}>
+      <div className="lt-eyebrow" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        Från dagens lager till målnivån <BasisChip basis={b.basis?.basis} note={b.basis?.why} />
+      </div>
+      <h3 style={{ margin: '4px 0 2px' }}>
+        <b>{m(b.sure_sek)}</b> kan frigöras nu · upp till <b>{m(b.potential_sek)}</b> med ny styrning
+      </h3>
+      <p className="lt-hint" style={{ margin: '0 0 8px' }}>
+        De heldragna gröna stegen är beräknade direkt ur filen. Det streckade steget förutsätter att ni beställer enligt föreslagna
+        beställningspunkter. Där lagret i dag är under målnivån behövs {m(b.below_target_sek)} mer, och det är redan avdraget.
+      </p>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Vattenfall från dagens lager till målnivån">
+        {bars.map((x, i) => {
+          const x0 = i * colW + (colW - bw) / 2;
+          const y1 = y(Math.max(x.from, x.to)), y2 = y(Math.min(x.from, x.to));
+          return (
+            <g key={x.label}>
+              <rect x={x0} y={y1} width={bw} height={Math.max(1, y2 - y1)} fill={color(x)} rx="2"
+                stroke={x.kind === 'down' && !x.sure ? '#30a46c' : 'none'} strokeDasharray="5 3" strokeWidth="1.5" />
+              <text x={x0 + bw / 2} y={y1 - 6} textAnchor="middle" fontSize="12" fill="currentColor">
+                {x.kind === 'down' ? '−' : x.kind === 'up' ? '+' : ''}{m(x.v)}
+              </text>
+              <text x={i * colW + colW / 2} y={H - bottom + 18} textAnchor="middle" fontSize="11" fill="currentColor" opacity=".75">
+                {x.label}
+              </text>
+              {i < bars.length - 1 && (
+                <line x1={x0 + bw} x2={(i + 1) * colW + (colW - bw) / 2} y1={y(x.to)} y2={y(x.to)}
+                  stroke="currentColor" opacity=".25" strokeDasharray="3 3" />
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </section>
+  );
 }
 
 // Kapital i samma stil som Inköp: rubrikmening, nyckeltal, tabell med export.
@@ -2870,7 +2941,7 @@ function capitalCsv(rows, kind, targetDays) {
   URL.revokeObjectURL(url);
 }
 
-function CapitalView({ summary, overstock, deadStock, tab, setTab }) {
+function CapitalView({ summary, overstock, deadStock, tab, setTab, bridge }) {
   const [query, setQuery] = useState('');
   const [abc, setAbc] = useState('Alla');
   const [showAll, setShowAll] = useState(false);
@@ -2878,7 +2949,9 @@ function CapitalView({ summary, overstock, deadStock, tab, setTab }) {
   const total = summary.total_stock_value_sek || 0;
   const overV = summary.overstock_value_sek || 0, deadV = summary.dead_stock_value_sek || 0;
   const badPct = total > 0 ? (overV + deadV) / total * 100 : null;
-  const noPrice = overstock.filter(a => !(a.overstock_value > 0)).length;
+  const noPrice = overstock.filter(a => !(a.cost > 0)).length;
+  // Överlager som bara kommer av en öppen order: saldot i hyllan är under målet, så 0 kr bundet än
+  const orderOnly = overstock.filter(a => a.cost > 0 && !(a.overstock_value > 0) && (a.ordered_qty || 0) > 0).length;
   const list = (tab === 'dead' ? deadStock : overstock).filter(a =>
     (abc === 'Alla' || a.abc === abc) &&
     (!query || `${a.article} ${a.name || ''}`.toLowerCase().includes(query.toLowerCase())));
@@ -2893,11 +2966,11 @@ function CapitalView({ summary, overstock, deadStock, tab, setTab }) {
           <h2>{empty ? 'Inget kapital ligger över målet' : `${fmtKr(overV + deadV)} ligger över målet`}</h2>
           <p>
             {[
-              overstock.length ? `${fmtKr(overV)} i överlager på ${fmt(overstock.length)} artiklar${noPrice ? ` (${fmt(noPrice)} utan pris)` : ''}` : null,
+              overstock.length ? `${fmtKr(overV)} i överlager på ${fmt(overstock.length)} artiklar${noPrice ? ` (${fmt(noPrice)} utan pris)` : ''}${orderOnly ? ` (${fmt(orderOnly)} där överlagret är en öppen order, 0 kr i hyllan än)` : ''}` : null,
               deadStock.length ? `${fmtKr(deadV)} i dött lager på ${fmt(deadStock.length)} artiklar` : null,
             ].filter(Boolean).join(' och ')}{empty ? '' : '. '}
             Lagervärdet är {fmtKr(total)}{badPct != null && !empty ? `, så ${fmtPct(badPct)} ligger över målet` : ''}.
-            {' '}Överlager = mer än {fmt(target)} dagars förbrukning i lager. Dött lager = saldo utan förbrukning.
+            {' '}Överlager = lager som räcker mer än ett år. Kronorna är det som ligger över {fmt(target)} dagars förbrukning. Dött lager = saldo utan förbrukning.
           </p>
         </div>
         {!empty && (
@@ -2909,6 +2982,8 @@ function CapitalView({ summary, overstock, deadStock, tab, setTab }) {
           </div>
         )}
       </section>
+
+      {bridge && <CapitalBridge b={bridge} />}
 
       <div className="lt-kpi-row lt-kpi-row-4">
         <KpiTile label="Lagervärde" value={fmtMoney(total).v} unit={fmtMoney(total).u} sub={fmtKr(total)}
@@ -5029,7 +5104,7 @@ function FocusPanel({ focus, summary, onNavigate }) {
         : <>{fmt(a.too_low)} för låg · {fmt(a.too_high)} för hög{hasCost && <> · netto <b>{signed(a.net_sek)}</b> i lager</>}</> },
     { k: 'reduce', tone: 'over', n: '3', title: 'Minska inköp', tag: 'binder kapital', count: r.count,
       line: r.count === 0 ? 'Inga artiklar köps för mycket'
-        : hasCost ? <><b className="lt-focus-green">{fmtKr(r.free_sek)}</b> över målet{r.order_size > 0 ? ` · ${fmt(r.order_size)} för stora ordrar` : ''}</> : `${fmt(r.count)} artiklar` },
+        : hasCost ? <><b className="lt-focus-green">{fmtKr(r.free_sek)}</b> i överlager och dött lager{r.overstock != null ? ` · ${fmt(r.overstock)} i överlager` : ''}{r.order_size > 0 ? ` · ${fmt(r.order_size)} för stora ordrar` : ''}</> : `${fmt(r.count)} artiklar` },
   ];
   const months = r.order_months || { A: 1, B: 2, C: 4 };
 
