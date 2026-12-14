@@ -12,13 +12,42 @@ export function heatColor(v, mx) {
   return [r3(1 - a * (1 - 0.894)), r3(1 - a), r3(1 - a * (1 - 0.169))];
 }
 
-// Färgen i appen: samma formel som värmekartan på startsidan (StartHeatmap/heatColor):
-// andelen röd = kvadratroten av plock / max × 92 %, blandat med grundfärgen. Grundfärg och röd tas från temat,
-// så att 3D-vyn och kartan ser likadana ut i mörkt och ljust läge. base och red är [r, g, b] 0–1.
-export function themeHeatColor(v, mx, base, red) {
-  const t = mx > 0 ? Math.max(0, Math.min(1, v / mx)) : 0;
-  const a = Math.round(Math.sqrt(t) * 92) / 100;
-  return [0, 1, 2].map(i => red[i] * a + base[i] * (1 - a));
+// Färgklasser efter rang, så att de verkligt heta hyllorna sticker ut (som proffsverktygens värmekartor).
+// Gränserna räknas på dagens plock per dag bland sektioner med plock och används oförändrade för förslaget,
+// så att före och efter jämförs mot samma skala. Talen ändras inte, bara färgen.
+//   4 = hetast 10 %, 3 = nästa 20 %, 2 = nästa 20 %, 1 = lägsta hälften, 0 = inget plock
+export const HEAT_BANDS = [
+  { band: 4, label: 'Hetast 10 %' },
+  { band: 3, label: 'Varma 20 %' },
+  { band: 2, label: 'Medel 20 %' },
+  { band: 1, label: 'Lägsta 50 %' },
+  { band: 0, label: 'Inget plock' },
+];
+
+export function heatThresholds(values) {
+  const v = (values || []).filter(x => x > 0).sort((a, b) => b - a);
+  if (!v.length) return null;
+  const at = (share) => v[Math.max(1, Math.ceil(share * v.length)) - 1];
+  return { t90: at(0.1), t70: at(0.3), t50: at(0.5), max: v[0], n: v.length };
+}
+
+export function heatBand(value, th) {
+  if (!(value > 0) || !th) return 0;
+  if (value >= th.t90) return 4;
+  if (value >= th.t70) return 3;
+  if (value >= th.t50) return 2;
+  return 1;
+}
+
+// Gränserna i plock per dag till förklaringen, t.ex. "minst 210"
+export function bandRange(band, th) {
+  if (!th) return '';
+  const f = (x) => Number(x).toLocaleString('sv-SE', { maximumFractionDigits: x < 10 ? 1 : 0 });
+  if (band === 4) return `${f(th.t90)}–${f(th.max)}`;
+  if (band === 3) return `${f(th.t70)}–${f(th.t90)}`;
+  if (band === 2) return `${f(th.t50)}–${f(th.t70)}`;
+  if (band === 1) return `under ${f(th.t50)}`;
+  return '0';
 }
 
 // Hyllans djup och läge. Gången (där plockaren går) ligger på x = gångindex × gångavstånd,

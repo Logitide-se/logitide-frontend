@@ -23,9 +23,6 @@
 .l3d-tip { position: absolute; left: 0; top: 0; pointer-events: none; display: flex; flex-direction: column; gap: 2px; background: var(--bg2); border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: var(--shadow-pop); }
 .l3d-tip span { color: var(--text2); }
 .l3d-legend { position: absolute; left: 16px; top: 16px; display: flex; flex-direction: column; gap: 6px; background: color-mix(in srgb, var(--bg2) 92%, transparent); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font-size: 12px; color: var(--text2); min-width: 200px; }
-.l3d-scale { display: block; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--border-strong), color-mix(in srgb, var(--red) 46%, var(--border-strong)) 25%, color-mix(in srgb, var(--red) 65%, var(--border-strong)) 50%, color-mix(in srgb, var(--red) 92%, var(--border-strong))); }
-[data-theme="light"] .l3d-scale { background: linear-gradient(90deg, var(--bg4), color-mix(in srgb, var(--red) 46%, var(--bg4)) 25%, color-mix(in srgb, var(--red) 65%, var(--bg4)) 50%, color-mix(in srgb, var(--red) 92%, var(--bg4))); }
-.l3d-scale-ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; margin-top: -2px; }
 .l3d-legend-row { display: flex; align-items: center; gap: 8px; }
 .l3d-sw-hot { width: 10px; height: 10px; background: var(--text); border-radius: 2px; }
 .l3d-sw-route { width: 18px; height: 3px; background: var(--accent); border-radius: 2px; }
@@ -71,3 +68,10 @@
 .l3d-tip[hidden] { display: none; }
 .l3d-labels { z-index: 1; }
 .l3d-tip, .l3d-legend, .l3d-help, .l3d-noGL { z-index: 2; }
+.l3d-legend-title { color: var(--text); font-weight: 500; }
+.l3d-band-row { display: grid; grid-template-columns: 14px 1fr auto; gap: 8px; }
+.l3d-band-row em { font-style: normal; font-variant-numeric: tabular-nums; color: var(--text3); }
+.l3d-band { width: 14px; height: 10px; border-radius: 3px; }
+.l3d-band.b0 { background: var(--heat-0); } .l3d-band.b1 { background: var(--heat-1); } .l3d-band.b2 { background: var(--heat-2); }
+.l3d-band.b3 { background: var(--heat-3); } .l3d-band.b4 { background: var(--heat-4); }
+.l3d-legend-note { font-size: 11px; color: var(--text3); max-width: 230px; line-height: 1.35; }

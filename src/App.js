@@ -1,7 +1,8 @@
 import React, { useState, useCallback, useEffect, Suspense } from 'react';
+import './App.css';
+import { heatThresholds, heatBand, bandRange, HEAT_BANDS } from './lager3dLogic';
 // 3D-vyn laddas först när den öppnas, så att resten av appen inte blir tyngre
 const Lager3D = React.lazy(() => import('./Lager3D'));
-import './App.css';
 const API_URL = 'https://web-production-2ab93.up.railway.app';
 
 // ─── INLOGGNING PÅ ALLA ANROP ─────────────────────────────────────────────
@@ -2586,32 +2587,33 @@ function CategoryPanel({ category }) {
 }
 
 // ─── Startsida: tre nyckeltal, värmekarta, åtgärder med värde ─────────────
-function heatColor(t) {
-  // Från ytans färg till rött; kvadratrot så att svaga rutor syns
-  const a = Math.sqrt(Math.max(0, Math.min(1, t)));
-  return `color-mix(in srgb, var(--red) ${Math.round(a * 92)}%, var(--bg3))`;
-}
-
+// Färg efter rang bland sektioner med plock (samma klasser som 3D-vyn), så att de hetaste syns direkt.
 function StartHeatmap({ h }) {
   const hot = new Set((h.hot_far || []).map(c => `${c.gang}-${c.sektion}`));
+  const th = heatThresholds(h.grid.flat());
+  const label = (v) => HEAT_BANDS.find(b => b.band === heatBand(v, th))?.label.toLowerCase();
   return (
     <div className="lt-start-heat">
       <div className="lt-start-heat-grid" style={{ gridTemplateColumns: `64px repeat(${h.sektioner}, minmax(0, 1fr))` }}
-        role="img" aria-label={`Värmekarta: ${h.gangar.length} gångar och ${h.sektioner} sektioner, rött betyder många plock per dag`}>
+        role="img" aria-label={`Värmekarta: ${h.gangar.length} gångar och ${h.sektioner} sektioner, rött betyder de 10 % sektioner med mest plock`}>
         {h.gangar.map((g, gi) => (
           <React.Fragment key={g}>
             <span className="lt-start-heat-lbl">Gång {g}</span>
             {h.grid[gi].map((v, si) => {
               const k = `${g}-${si + 1}`;
-              return <i key={k} className={hot.has(k) ? 'is-hot' : ''} style={{ background: heatColor(h.max ? v / h.max : 0) }}
-                title={`Gång ${g}, sektion ${si + 1}: ${nf(v, 1)} plock/dag${hot.has(k) ? ' · het men långt från packningen' : ''}`} />;
+              return <i key={k} className={hot.has(k) ? 'is-hot' : ''} style={{ background: `var(--heat-${heatBand(v, th)})` }}
+                title={`Gång ${g}, sektion ${si + 1}: ${nf(v, 1)} plock/dag · ${label(v)}${hot.has(k) ? ' · het men långt från packningen' : ''}`} />;
             })}
           </React.Fragment>
         ))}
       </div>
       <div className="lt-start-heat-foot">
         <span>Packning vid {h.depot?.toLowerCase()}</span>
-        <span className="lt-start-heat-legend">Få plock <i /> Många</span>
+        <span className="lt-start-heat-bands">
+          {HEAT_BANDS.filter(b => b.band > 0).map(b => (
+            <span key={b.band} title={`${bandRange(b.band, th)} plock/dag`}><i style={{ background: `var(--heat-${b.band})` }} />{b.label}</span>
+          ))}
+        </span>
         {h.hot_far_count > 0 && <span><span className="lt-start-ring" /> {fmt(h.hot_far_count)} heta rutor långt bort</span>}
       </div>
     </div>

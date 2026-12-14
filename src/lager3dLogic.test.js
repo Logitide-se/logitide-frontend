@@ -1,5 +1,6 @@
 import {
-  heatColor, themeHeatColor, rackPosition, toWorld, pathLength, savingPct, moveText, summary, cameraPose, aisleLabels, cellKey,
+  heatColor, rackPosition, toWorld, pathLength, savingPct, moveText, summary, cameraPose, aisleLabels, cellKey,
+  heatThresholds, heatBand, bandRange,
 } from './lager3dLogic';
 
 const L = { gangar: [1, 2, 3], sektioner: 9, gang_m: 3, sektion_m: 1, bak: 10 };
@@ -8,17 +9,6 @@ test('färgskalan är densamma som i USD-filen (samma facit som tvilling-testern
   expect(heatColor(0, 9)).toEqual([0.75, 0.75, 0.75]);
   expect(heatColor(9, 9)).toEqual([0.894, 0, 0.169]);
   expect(heatColor(2.25, 9)).toEqual([0.939, 0.425, 0.522]);
-});
-
-test('färgen i appen följer värmekartans formel: roten ur andelen × 92 % röd', () => {
-  const base = [0, 0, 0]; const red = [1, 0.5, 0];
-  expect(themeHeatColor(0, 10, base, red)).toEqual([0, 0, 0]);
-  expect(themeHeatColor(10, 10, base, red)).toEqual([0.92, 0.46, 0]);
-  // v = max/4 -> roten 0,5 -> 46 %
-  expect(themeHeatColor(2.5, 10, base, red)[0]).toBeCloseTo(0.46, 6);
-  // mer än max och negativt kläms
-  expect(themeHeatColor(99, 10, base, red)).toEqual([0.92, 0.46, 0]);
-  expect(themeHeatColor(-1, 10, base, red)).toEqual([0, 0, 0]);
 });
 
 test('hyllan står där USD-filen ställer den i x-led och vid sin sektion i z-led', () => {
@@ -69,4 +59,31 @@ test('kameran ser hela lagret och gånglappar glesas ut i stora lager', () => {
   const many = Array.from({ length: 40 }, (_, i) => i + 1);
   expect(aisleLabels(many).map(a => a.g)).toEqual([1, 5, 10, 15, 20, 25, 30, 35, 40]);
   expect(cellKey({ gang: 3, sektion: 7 })).toBe('3-7');
+});
+
+test('färgklasser efter rang: bara de hetaste 10 % blir röda, samma gränser före och efter', () => {
+  // 20 sektioner med plock 1..20 och en utan plock
+  const vals = [0, ...Array.from({ length: 20 }, (_, i) => i + 1)];
+  const th = heatThresholds(vals);
+  // Sorterat högst först: 10 % av 20 = 2 st -> gräns 19; 30 % = 6 st -> 15; 50 % = 10 st -> 11
+  expect(th).toEqual({ t90: 19, t70: 15, t50: 11, max: 20, n: 20 });
+  const bands = vals.map(v => heatBand(v, th));
+  expect(bands.filter(b => b === 4).length).toBe(2);
+  expect(bands.filter(b => b === 3).length).toBe(4);
+  expect(bands.filter(b => b === 2).length).toBe(4);
+  expect(bands.filter(b => b === 1).length).toBe(10);
+  expect(heatBand(0, th)).toBe(0);
+  // Ett tal över dagens max (efter flytt) är fortfarande hetast
+  expect(heatBand(500, th)).toBe(4);
+  expect(bandRange(4, th)).toBe('19–20');
+  expect(bandRange(1, th)).toBe('under 11');
+  expect(heatThresholds([0, 0])).toBeNull();
+  expect(heatBand(5, null)).toBe(0);
+});
+
+test('en enda jättehylla gör inte resten röda (det som hände med max 411,8)', () => {
+  const vals = [411.8, ...Array.from({ length: 99 }, (_, i) => 20 + i * 0.5)];
+  const th = heatThresholds(vals);
+  const red = vals.filter(v => heatBand(v, th) === 4).length;
+  expect(red).toBe(10);
 });
