@@ -205,6 +205,7 @@ const Icon = ({ name, size = 20 }) => {
     home: <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>,
     refresh: <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>,
     download: <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>,
+    clock: <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>,
     info: <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>,
   };
   return icons[name] || null;
@@ -2330,6 +2331,105 @@ function DataAlertsPanel({ alerts }) {
         })}
       </div>
     </section>
+  );
+}
+
+// ─── Orderprofil: toppar, veckodag och timme, Pareto, samplock, bemanning ─
+function BarRows({ rows, label, value, fmtV = (v) => nf(v, 1), color = 'var(--blue)', highlight }) {
+  const max = Math.max(...rows.map(value), 1);
+  return (
+    <div className="lt-ord-bars">
+      {rows.map((r, i) => (
+        <div key={i} className="lt-ord-bar">
+          <span>{label(r)}</span>
+          <div><i style={{ width: `${Math.max(1, value(r) / max * 100)}%`, background: highlight && highlight(r) ? 'var(--red)' : color }} /></div>
+          <b>{fmtV(value(r))}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function OrdersTab({ data }) {
+  const o = data.orders;
+  if (!o) return null;
+  const v = o.volume, d = o.daily, s = o.staffing, p = o.pareto;
+  const peakWd = Math.max(...o.weekday.map(x => x.avg_lines));
+  const peakH = o.hour ? Math.max(...o.hour.map(x => x.avg_lines)) : null;
+  const kpis = [
+    { label: 'Rader per dag', value: nf(d.avg, 0), sub: `${fmt(v.lines)} rader på ${fmt(v.active_days)} dagar` },
+    { label: 'Toppdag (P95)', value: nf(d.p95, 0), sub: `${nf(d.peak_factor, 2)} gånger snittet · max ${fmt(d.max)}`, tone: 'warn' },
+    { label: 'Rader per order', value: nf(o.per_order.avg_lines, 1), sub: `${fmt(v.orders)} ordrar · ${nf(o.per_order.avg_qty_per_line, 1)} st per rad` },
+    { label: 'Plockare en toppdag', value: nf(s.pickers_p95_day, 1), sub: `vid ${nf(s.lines_per_hour, 0)} rader/timme, ${nf(s.hours_per_day, 0)} h`, basis: s.basis },
+  ];
+  return (
+    <div className="tab-content lt-overview">
+      <section className="lt-brief good">
+        <div className="lt-brief-main">
+          <div className="lt-eyebrow" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>Orderprofil <BasisChip basis={o.basis.basis} note={o.basis.why} /></div>
+          <h2>{nf(p.share_articles_for_80pct, 0)} % av artiklarna står för 80 % av plocken</h2>
+          <p>Toppdagarna har {nf(d.p95, 0)} rader, {nf((d.peak_factor - 1) * 100, 0)} % mer än en vanlig dag. {s.peak_hour != null ? `Mest plockas kl ${s.peak_hour}.` : ''} Underlaget är {fmt(v.lines)} orderrader från {v.first} till {v.last}.</p>
+        </div>
+      </section>
+
+      <div className="lt-kpi-row">
+        {kpis.map(k => <KpiTile key={k.label} label={k.label} value={k.value} sub={k.sub} tone={k.tone} basis={k.basis} />)}
+      </div>
+
+      <div className="lt-ord-grid">
+        <section className="lt-panel lt-panel-pad">
+          <h3 className="lt-start-h3">Per veckodag</h3>
+          <p className="lt-hint" style={{ margin: '0 0 10px' }}>Snitt rader per dag. Rött är den tyngsta dagen.</p>
+          <BarRows rows={o.weekday.filter(x => x.avg_lines > 0 || ['Lördag', 'Söndag'].indexOf(x.day) < 0)} label={r => r.day} value={r => r.avg_lines}
+            fmtV={x => nf(x, 0)} highlight={r => r.avg_lines === peakWd} />
+        </section>
+        {o.hour && (
+          <section className="lt-panel lt-panel-pad">
+            <h3 className="lt-start-h3">Per timme</h3>
+            <p className="lt-hint" style={{ margin: '0 0 10px' }}>Snitt rader per timme en arbetsdag, och plockare som behövs.</p>
+            <BarRows rows={o.hour} label={r => `kl ${String(r.hour).padStart(2, '0')}`} value={r => r.avg_lines}
+              fmtV={x => `${nf(x, 0)} · ${Math.ceil(x / s.lines_per_hour)} pl.`} highlight={r => r.avg_lines === peakH} />
+          </section>
+        )}
+        <section className="lt-panel lt-panel-pad">
+          <h3 className="lt-start-h3">Per månad</h3>
+          <BarRows rows={o.monthly} label={r => r.month} value={r => r.lines} fmtV={x => fmt(x)} color="var(--purple)" />
+        </section>
+        <section className="lt-panel lt-panel-pad">
+          <h3 className="lt-start-h3">Ordrarnas storlek</h3>
+          <p className="lt-hint" style={{ margin: '0 0 10px' }}>Antal ordrar efter antal rader.</p>
+          <BarRows rows={o.per_order.distribution} label={r => `${r.label} ${r.label === '1' ? 'rad' : 'rader'}`} value={r => r.orders} fmtV={x => fmt(x)} color="var(--green)" />
+        </section>
+      </div>
+
+      <div className="lt-ord-grid">
+        <section className="lt-panel lt-panel-pad">
+          <h3 className="lt-start-h3">Plockklass efter orderrader</h3>
+          <p className="lt-hint" style={{ margin: '0 0 10px' }}>Det här styr var artiklarna ska stå. Värde-ABC under ABC/XYZ styr inköp.</p>
+          <div className="lt-ord-abc">
+            {['A', 'B', 'C'].map(k => (
+              <div key={k}><b>{fmt(p.abc_by_lines[k])}</b><span>{k === 'A' ? '80 % av raderna' : k === 'B' ? 'nästa 15 %' : 'sista 5 %'}</span><em>{k}</em></div>
+            ))}
+          </div>
+          <table className="lt-slot-table" style={{ marginTop: 12 }}>
+            <thead><tr><th>Mest plockade</th><th className="num">Rader</th></tr></thead>
+            <tbody>{p.top.slice(0, 6).map(t => <tr key={t.article}><td className="lt-mono">{t.article}</td><td className="num lt-num">{fmt(t.lines)}</td></tr>)}</tbody>
+          </table>
+        </section>
+        <section className="lt-panel lt-panel-pad">
+          <h3 className="lt-start-h3">Plockas ofta tillsammans</h3>
+          <p className="lt-hint" style={{ margin: '0 0 10px' }}>Par som bör stå nära varandra. Lyft 10 betyder tio gånger oftare än slumpen.</p>
+          {o.copick.pairs.length === 0 ? <p className="lt-hint">Inga par förekommer i minst tre ordrar.</p> : (
+            <table className="lt-slot-table">
+              <thead><tr><th>Artikel</th><th>och</th><th className="num">Ordrar</th><th className="num">Lyft</th></tr></thead>
+              <tbody>{o.copick.pairs.slice(0, 10).map(x => (
+                <tr key={x.a + x.b}><td className="lt-mono">{x.a}</td><td className="lt-mono">{x.b}</td><td className="num lt-num">{fmt(x.orders)}</td><td className="num lt-num">{nf(x.lift, 1)}</td></tr>
+              ))}</tbody>
+            </table>
+          )}
+        </section>
+      </div>
+    </div>
   );
 }
 
@@ -5200,7 +5300,7 @@ function QualityChecks({ summary, dataQuality }) {
   );
 }
 
-const DASH_ICONS = { overview: 'home', articles: 'package', datacheck: 'check', abcxyz: 'grid', purchasing: 'trending', slotting: 'move', capital: 'money', history: 'refresh', settings: 'info' };
+const DASH_ICONS = { orders: 'clock', overview: 'home', articles: 'package', datacheck: 'check', abcxyz: 'grid', purchasing: 'trending', slotting: 'move', capital: 'money', history: 'refresh', settings: 'info' };
 
 function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoadAnalysis }) {
   const [activeTab, setActiveTab] = useState('overview');
@@ -5240,6 +5340,7 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
     { id: 'articles', label: 'Alla artiklar' },
     { id: 'abcxyz', label: 'ABC/XYZ' },
     { id: 'purchasing', label: 'Inköp', badge: ordersOk(summary), tone: summary?.critical > 0 ? 'crit' : '' },
+    ...(data?.orders ? [{ id: 'orders', label: 'Orderprofil' }] : []),
     { id: 'slotting', label: 'Slotting', badge: summary?.has_location_data ? (summary?.moves_top_closer ?? summary?.articles_to_move) : null },
     { id: 'capital', label: 'Kapital', badge: summary?.has_cost_data ? ((summary?.dead_stock || 0) + (summary?.overstock || 0)) : null },
     { id: 'datacheck', label: 'Datakontroll', badge: dataIssueCounts(summary || {}, effectiveData.articles || []).errors || null, tone: 'crit' },
@@ -5323,6 +5424,7 @@ function Dashboard({ data, onReset, auth, onLogout, theme, onToggleTheme, onLoad
         {activeTab === 'abcxyz' && <AbcXyzTab data={effectiveData} />}
         {activeTab === 'purchasing' && <PurchasingTab data={effectiveData} />}
         {activeTab === 'slotting' && <SlottingTab data={effectiveData} />}
+        {activeTab === 'orders' && <OrdersTab data={effectiveData} />}
         {activeTab === 'capital' && <CapitalTab data={effectiveData} />}
         {activeTab === 'history' && auth && <HistoryTab token={auth.token} onLoadAnalysis={onLoadAnalysis} />}
         {activeTab === 'settings' && <SettingsTab data={effectiveData} />}
