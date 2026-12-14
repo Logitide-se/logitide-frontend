@@ -142,3 +142,14 @@ export function aisleLabels(gangar) {
   if (gangar.length <= 30) return gangar.map((g, gi) => ({ g, gi }));
   return gangar.map((g, gi) => ({ g, gi })).filter(({ gi }) => gi === 0 || gi === gangar.length - 1 || (gi + 1) % 5 === 0);
 }
+
+// Vilket mått plockfrekvensen bygger på (slottingtrappan i motorn). Äldre analyser saknar fältet
+// och räknades alltid på förbrukning.
+export function freqInfo(freq) {
+  if (freq?.source === 'orderrader') {
+    return { source: 'orderrader', basis: 'Beräknad', unit: 'rader/dag', title: 'Orderrader per dag och sektion',
+      chip: 'Beräknad på orderrader', long: 'antal orderrader per dag, alltså hur ofta någon faktiskt går dit' };
+  }
+  return { source: 'forbrukning', basis: 'Uppskattad', unit: 'st/dag', title: 'Förbrukning per dag och sektion',
+    chip: 'Uppskattad på förbrukning', long: 'förbrukning i styck per dag, eftersom orderrader saknas' };
+}

@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect, Suspense } from 'react';
 import './App.css';
-import { heatThresholds, heatBand, bandRange, HEAT_BANDS } from './lager3dLogic';
+import { heatThresholds, heatBand, bandRange, HEAT_BANDS, freqInfo } from './lager3dLogic';
 // 3D-vyn laddas först när den öppnas, så att resten av appen inte blir tyngre
 const Lager3D = React.lazy(() => import('./Lager3D'));
 const API_URL = 'https://web-production-2ab93.up.railway.app';
@@ -2591,6 +2591,7 @@ function CategoryPanel({ category }) {
 function StartHeatmap({ h }) {
   const hot = new Set((h.hot_far || []).map(c => `${c.gang}-${c.sektion}`));
   const th = heatThresholds(h.grid.flat());
+  const fq = freqInfo(h.frequency);
   const label = (v) => HEAT_BANDS.find(b => b.band === heatBand(v, th))?.label.toLowerCase();
   return (
     <div className="lt-start-heat">
@@ -2602,7 +2603,7 @@ function StartHeatmap({ h }) {
             {h.grid[gi].map((v, si) => {
               const k = `${g}-${si + 1}`;
               return <i key={k} className={hot.has(k) ? 'is-hot' : ''} style={{ background: `var(--heat-${heatBand(v, th)})` }}
-                title={`Gång ${g}, sektion ${si + 1}: ${nf(v, 1)} plock/dag · ${label(v)}${hot.has(k) ? ' · het men långt från packningen' : ''}`} />;
+                title={`Gång ${g}, sektion ${si + 1}: ${nf(v, 1)} ${fq.unit} · ${label(v)}${hot.has(k) ? ' · het men långt från packningen' : ''}`} />;
             })}
           </React.Fragment>
         ))}
@@ -2611,7 +2612,7 @@ function StartHeatmap({ h }) {
         <span>Packning vid {h.depot?.toLowerCase()}</span>
         <span className="lt-start-heat-bands">
           {HEAT_BANDS.filter(b => b.band > 0).map(b => (
-            <span key={b.band} title={`${bandRange(b.band, th)} plock/dag`}><i style={{ background: `var(--heat-${b.band})` }} />{b.label}</span>
+            <span key={b.band} title={`${bandRange(b.band, th)} ${fq.unit}`}><i style={{ background: `var(--heat-${b.band})` }} />{b.label}</span>
           ))}
         </span>
         {h.hot_far_count > 0 && <span><span className="lt-start-ring" /> {fmt(h.hot_far_count)} heta rutor långt bort</span>}
@@ -2731,7 +2732,9 @@ function StartPanel({ start, scene, pick, onNavigate }) {
       <div className={`lt-start-body${h ? '' : ' no-heat'}`}>
         {h && (
           <div>
-            <h3 className="lt-start-h3">Var plockas det?</h3>
+            <h3 className="lt-start-h3" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              Var plockas det? <BasisChip basis={freqInfo(h.frequency).chip} note={`Plockfrekvens: ${freqInfo(h.frequency).long}`} />
+            </h3>
             <p className="lt-hint" style={{ margin: '0 0 10px' }}>
               Varje ruta är en sektion. {h.near_quarter_share_pct != null ? <>Bara <b>{nf(h.near_quarter_share_pct, 0)} %</b> av plocken ligger i den närmaste fjärdedelen av lagret.</> : null}
             </p>
@@ -2840,7 +2843,7 @@ function TabLead({ eyebrow, basis, title, lead, kpis = [], actions = [], aside, 
 // ─── Plockrutter och gångväg (från API:ts plockmodul) ──────────────────────
 // Märkt Uppskattad: plockdagar simuleras från förbrukningen tills orderrader finns.
 function BasisChip({ basis, note }) {
-  const tone = basis === 'Beräknad' || basis === 'Mätt' ? 'lt-chip-ok' : 'lt-chip-warn';
+  const tone = /^(Beräknad|Mätt)/.test(basis || '') ? 'lt-chip-ok' : 'lt-chip-warn';
   return <span className={`lt-chip ${tone}`} title={note || ''}><span className="dot" />{basis}</span>;
 }
 
@@ -2881,9 +2884,11 @@ function PickPanel({ pick, scene, heatmap }) {
         ))}
       </div>
       <p className="lt-hint" style={{ marginTop: 12 }}>
-        Uppskattad: {pick.basis_note}. Lagret läses som {fmt(lay.gangar)} gångar med {fmt(lay.sektioner)} sektioner
+        {pick.basis || 'Uppskattad'}: {pick.basis_note}. Lagret läses som {fmt(lay.gangar)} gångar med {fmt(lay.sektioner)} sektioner
         ({nf(lay.gang_m, 1)} m mellan gångar, {nf(lay.sektion_m, 1)} m per sektion) utifrån {fmt(pick.articles_with_location)} lagerpositioner.
-        {String(pick.basis_note || '').includes('orderraderna') ? '' : 'Med orderrader från affärssystemet blir siffran uppmätt i stället för uppskattad.'}
+        {pick.frequency?.source === 'orderrader' ? ''
+          : pick.frequency?.order_lines_ignored ? ` Orderraderna användes inte: ${pick.frequency.order_lines_ignored}.`
+          : ' Med orderrader från affärssystemet räknas flyttarna på hur ofta artiklarna plockas och gångvägen på verkliga dagar.'}
       </p>
       {scene && <ModelExport heatmap={heatmap} scene={scene} pick={pick} />}
       {moves.length > 0 && (
@@ -2899,9 +2904,9 @@ function PickPanel({ pick, scene, heatmap }) {
                   {moves.map((mv, i) => (
                     <tr key={i}>
                       <td className="lt-mono lt-subtle">{i + 1}</td>
-                      <td><span className="lt-mono">{mv.article_fast}</span> <span className="lt-subtle">({nf(mv.per_day_fast, 1)}/dag)</span></td>
+                      <td><span className="lt-mono">{mv.article_fast}</span> <span className="lt-subtle">({nf(mv.per_day_fast, 2)} {freqInfo(pick.frequency).unit})</span></td>
                       <td className="lt-num">{mv.from} → {mv.to}</td>
-                      <td><span className="lt-mono">{mv.article_slow}</span> <span className="lt-subtle">({nf(mv.per_day_slow, 1)}/dag)</span></td>
+                      <td><span className="lt-mono">{mv.article_slow}</span> <span className="lt-subtle">({nf(mv.per_day_slow, 2)} {freqInfo(pick.frequency).unit})</span></td>
                     </tr>
                   ))}
                 </tbody>
