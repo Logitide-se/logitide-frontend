@@ -1,4 +1,6 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, Suspense } from 'react';
+// 3D-vyn laddas först när den öppnas, så att resten av appen inte blir tyngre
+const Lager3D = React.lazy(() => import('./Lager3D'));
 import './App.css';
 const API_URL = 'https://web-production-2ab93.up.railway.app';
 
@@ -2189,7 +2191,7 @@ function SlottingTab({ data }) {
           tooltip={"Zonerna fylls i ordning med de artiklar som plockas oftast, upp till det antal platser zonen har i dag.\nArtiklar inom 3 % från en zongräns står kvar för att undvika onödiga flyttar."} />
       </div>
 
-      <PickPanel pick={data.pick} />
+      <PickPanel pick={data.pick} scene={data.scene3d} heatmap={data.start?.heatmap} />
 
       {placementKnown && zones.length > 0 && (
         <section className="lt-panel lt-panel-pad">
@@ -2617,11 +2619,12 @@ function StartHeatmap({ h }) {
 }
 
 // NVIDIA Omniverse: ladda ned lagret som 3D-modell (OpenUSD). Färgerna är samma som i lagerkartan.
-function ModelExport({ heatmap }) {
+function ModelExport({ heatmap, scene, pick }) {
   const customer = useCustomer();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [engine, setEngine] = useState(null);
+  const [open3d, setOpen3d] = useState(false);
   useEffect(() => {
     let alive = true;
     fetch(`${API}/engine`).then(r => (r.ok ? r.json() : null)).then(d => { if (alive) setEngine(d); }).catch(() => {});
@@ -2650,22 +2653,44 @@ function ModelExport({ heatmap }) {
     <div className="lt-model">
       <div className="lt-model-text">
         <b>Se lagret i 3D</b>
-        <span className="lt-hint">En hylla per sektion med samma färgskala som kartan. Öppnas i NVIDIA Omniverse eller annan USD-visare.</span>
+        <span className="lt-hint">
+          {scene
+            ? 'Snurra och zooma, klicka på en hylla, växla mellan i dag och förslaget och se plockrundan. Samma färgskala som kartan.'
+            : 'En hylla per sektion med samma färgskala som kartan. Öppnas i NVIDIA Omniverse eller annan USD-visare.'}
+        </span>
         {engine && (
           <span className="lt-hint lt-model-engine">
             Ruttberäkning: processorn{engine.cuopt && engine.gpu ? ` · NVIDIA cuOpt finns på ${engine.gpu}` : ' · NVIDIA cuOpt kan kopplas in när servern har grafikkort'}
           </span>
         )}
+        {!scene && heatmap && (
+          <span className="lt-hint lt-model-engine">Analysen gjordes innan 3D-vyn fanns. Gör om analysen för att öppna lagret i 3D direkt här.</span>
+        )}
         {err && <span className="lt-model-err">{err}</span>}
       </div>
-      <button type="button" className="lt-btn" onClick={download} disabled={busy}>
-        <Icon name="download" size={14} /> {busy ? 'Skapar…' : 'Ladda ned 3D-modell'}
-      </button>
+      <div className="lt-model-btns">
+        {scene && (
+          <button type="button" className="lt-btn lt-btn-primary" onClick={() => setOpen3d(true)}>
+            <Icon name="package" size={14} /> Öppna 3D-vyn
+          </button>
+        )}
+        {heatmap && (
+          <button type="button" className={`lt-btn${scene ? ' lt-btn-secondary' : ''}`} onClick={download} disabled={busy} title="OpenUSD-fil för NVIDIA Omniverse, Blender m.fl.">
+            <Icon name="download" size={14} /> {busy ? 'Skapar…' : (scene ? 'USD-fil' : 'Ladda ned 3D-modell')}
+          </button>
+        )}
+      </div>
+      {open3d && (
+        <Suspense fallback={<div className="l3d-loading">Laddar 3D-vyn…</div>}>
+          <Lager3D scene={scene} pick={pick} customer={customer?.name || ''} onClose={() => setOpen3d(false)}
+            onDownloadUsd={heatmap ? download : null} />
+        </Suspense>
+      )}
     </div>
   );
 }
 
-function StartPanel({ start, onNavigate }) {
+function StartPanel({ start, scene, pick, onNavigate }) {
   if (!start?.kpis) return null;
   const h = start.heatmap;
   const actions = start.actions || [];
@@ -2709,10 +2734,15 @@ function StartPanel({ start, onNavigate }) {
               Varje ruta är en sektion. {h.near_quarter_share_pct != null ? <>Bara <b>{nf(h.near_quarter_share_pct, 0)} %</b> av plocken ligger i den närmaste fjärdedelen av lagret.</> : null}
             </p>
             <StartHeatmap h={h} />
-            <ModelExport heatmap={h} />
+            <ModelExport heatmap={h} scene={scene} pick={pick} />
           </div>
         )}
         <div>
+          {!h && (
+            <p className="lt-hint lt-start-noheat">
+              Värmekartan och 3D-vyn av lagret visas när filen har lagerplatser i formen gång-sektion-hylla, till exempel 3-12-2 eller A-12-3.
+            </p>
+          )}
           <h3 className="lt-start-h3">Gör detta först</h3>
           {actions.length === 0 && <p className="lt-hint">Inget att åtgärda just nu.</p>}
           <ol className="lt-start-actions">
@@ -2812,7 +2842,7 @@ function BasisChip({ basis, note }) {
   return <span className={`lt-chip ${tone}`} title={note || ''}><span className="dot" />{basis}</span>;
 }
 
-function PickPanel({ pick }) {
+function PickPanel({ pick, scene, heatmap }) {
   const [showMoves, setShowMoves] = useState(false);
   if (!pick) return null;
   const m = pick.meters_per_day || {};
@@ -2853,9 +2883,10 @@ function PickPanel({ pick }) {
         ({nf(lay.gang_m, 1)} m mellan gångar, {nf(lay.sektion_m, 1)} m per sektion) utifrån {fmt(pick.articles_with_location)} lagerpositioner.
         {String(pick.basis_note || '').includes('orderraderna') ? '' : 'Med orderrader från affärssystemet blir siffran uppmätt i stället för uppskattad.'}
       </p>
+      {scene && <ModelExport heatmap={heatmap} scene={scene} pick={pick} />}
       {moves.length > 0 && (
         <>
-          <button className="lt-btn lt-btn-secondary lt-btn-sm" onClick={() => setShowMoves(v => !v)} aria-expanded={showMoves}>
+          <button className="lt-btn lt-btn-secondary lt-btn-sm" style={{ marginTop: 12 }} onClick={() => setShowMoves(v => !v)} aria-expanded={showMoves}>
             {showMoves ? 'Dölj byten' : `Visa ${fmt(moves.length)} föreslagna platsbyten`}
           </button>
           {showMoves && (
@@ -5341,7 +5372,7 @@ function OverviewTab({ data, auth, onLedtidChange, ledtidOverrides, onResetLedti
   return (
     <div className="tab-content lt-overview">
       <DataAlertsPanel alerts={data.data_alerts} />
-      <StartPanel start={data.start} onNavigate={onNavigate} />
+      <StartPanel start={data.start} scene={data.scene3d} pick={data.pick} onNavigate={onNavigate} />
       <HealthCheck data={data} auth={auth} onNavigate={onNavigate} />
 
       {/* Fokus ersätter "Läget just nu" och åtgärdslistan. Äldre analyser utan fokus visar dem som förut. */}
