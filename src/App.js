@@ -2276,6 +2276,8 @@ function SlottingTab({ data }) {
         </section>
       )}
 
+      <PickPanel pick={data.pick} />
+
       <p className="lt-hint lt-slot-method">
         Så räknar vi: artiklarna sorteras efter förbrukning per dag. Plockklass Snabb är de som står för de första 80 % av plocken, Medel nästa 15 %, Långsam resten och Ingen saknar förbrukning. Plockklassen är inte samma sak som värde-ABC.
         Zonerna fylls i ordning med de snabbaste artiklarna upp till det antal platser zonen har i dag. En artikel byter klass eller zon först när den är mer än 3 % från gränsen, så att små svängningar inte ger nya flyttar.
@@ -2285,6 +2287,107 @@ function SlottingTab({ data }) {
   );
 }
 
+
+// ─── Plockrutter och gångväg (från API:ts plockmodul) ──────────────────────
+// Märkt Uppskattad: plockdagar simuleras från förbrukningen tills orderrader finns.
+function BasisChip({ basis, note }) {
+  const tone = basis === 'Beräknad' || basis === 'Mätt' ? 'lt-chip-ok' : 'lt-chip-warn';
+  return <span className={`lt-chip ${tone}`} title={note || ''}><span className="dot" />{basis}</span>;
+}
+
+function PickPanel({ pick }) {
+  const [showMoves, setShowMoves] = useState(false);
+  if (!pick) return null;
+  const m = pick.meters_per_day || {};
+  const sp = pick.saving_pct || {};
+  const lay = pick.layout || {};
+  const max = Math.max(m.base_m || 0, 1);
+  const bars = [
+    ['I dag', m.base_m, 'var(--text3)'],
+    ['Smartare rutter', m.opt_m, 'var(--accent)'],
+    ['Rutter + flyttar', m.moved_m, 'var(--green)'],
+  ];
+  const moves = pick.moves || [];
+  return (
+    <section className="lt-panel lt-panel-pad" style={{ marginTop: 16 }}>
+      <div className="lt-panel-head flat" style={{ alignItems: 'center', gap: 10 }}>
+        <h3 style={{ margin: 0 }}>Plockrutter och gångväg</h3>
+        <BasisChip basis={pick.basis} note={pick.basis_note} />
+      </div>
+      <p style={{ margin: '6px 0 14px' }}>
+        Plockarna går cirka <b>{fmt(m.base_m)} m per dag</b>. Med smartare rutter och {fmt(moves.length)} flyttar blir det{' '}
+        <b>{fmt(m.moved_m)} m</b>, alltså <b>{nf(sp.routes_and_moves, 0)} % kortare</b>
+        {pick.walk_hours_saved_per_year != null ? <> och cirka <b>{fmt(Math.round(pick.walk_hours_saved_per_year))} timmar per år</b> i sparad gångtid</> : null}
+        {pick.sek_saved_per_year ? <> (≈ {fmt(pick.sek_saved_per_year)} kr/år)</> : null}.
+      </p>
+      <div style={{ display: 'grid', gap: 8, maxWidth: 560 }}>
+        {bars.map(([label, v, color]) => (
+          <div key={label} style={{ display: 'grid', gridTemplateColumns: '130px 1fr 80px', alignItems: 'center', gap: 10 }}>
+            <span className="lt-hint" style={{ margin: 0 }}>{label}</span>
+            <div style={{ background: 'var(--bg2, rgba(127,127,127,.12))', borderRadius: 4, height: 14 }}>
+              <div style={{ width: `${Math.max(2, Math.round((v || 0) / max * 100))}%`, height: '100%', background: color, borderRadius: 4 }} />
+            </div>
+            <span className="lt-num" style={{ textAlign: 'right' }}>{fmt(v)} m</span>
+          </div>
+        ))}
+      </div>
+      <p className="lt-hint" style={{ marginTop: 12 }}>
+        Uppskattad: {pick.basis_note}. Lagret läses som {fmt(lay.gangar)} gångar med {fmt(lay.sektioner)} sektioner
+        ({nf(lay.gang_m, 1)} m mellan gångar, {nf(lay.sektion_m, 1)} m per sektion) utifrån {fmt(pick.articles_with_location)} lagerpositioner.
+        Med orderrader från affärssystemet blir siffran uppmätt i stället för uppskattad.
+      </p>
+      {moves.length > 0 && (
+        <>
+          <button className="lt-btn lt-btn-secondary lt-btn-sm" onClick={() => setShowMoves(v => !v)} aria-expanded={showMoves}>
+            {showMoves ? 'Dölj byten' : `Visa ${fmt(moves.length)} föreslagna platsbyten`}
+          </button>
+          {showMoves && (
+            <div className="lt-slot-table-wrap" style={{ marginTop: 10 }}>
+              <table className="lt-slot-table">
+                <thead><tr><th>#</th><th>Flytta närmare</th><th>Från → till</th><th>Byter med</th></tr></thead>
+                <tbody>
+                  {moves.map((mv, i) => (
+                    <tr key={i}>
+                      <td className="lt-mono lt-subtle">{i + 1}</td>
+                      <td><span className="lt-mono">{mv.article_fast}</span> <span className="lt-subtle">({nf(mv.per_day_fast, 1)}/dag)</span></td>
+                      <td className="lt-num">{mv.from} → {mv.to}</td>
+                      <td><span className="lt-mono">{mv.article_slow}</span> <span className="lt-subtle">({nf(mv.per_day_slow, 1)}/dag)</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+// ─── Nästa nivå: modeller som mer data låser upp ──────────────────────────
+function NextModelsPanel({ models }) {
+  if (!models?.length) return null;
+  return (
+    <details className="lt-panel lt-more">
+      <summary>
+        <span className="lt-panel-title" style={{ margin: 0 }}>Nästa nivå: det här kan vi räkna med mer data</span>
+        <span className="lt-hint">{models.length} modeller</span>
+      </summary>
+      {models.map(m => (
+        <div className="lt-unlock-row" key={m.key}>
+          <span className="lt-unlock-plus"><LtIcon name={m.missing?.length ? 'plus' : 'check'} size={14} /></span>
+          <div>
+            <b>{m.name}</b>
+            <p>{m.desc}.</p>
+            <p className="lt-hint" style={{ margin: 0 }}>
+              {m.missing?.length ? <>Behöver: {m.missing.join(' · ')}</> : 'Datan finns'}
+            </p>
+          </div>
+        </div>
+      ))}
+    </details>
+  );
+}
 
 // ─── CAPITAL TAB ────────────────────────────────────────────────────────
 function CapitalTab({ data }) {
@@ -5774,6 +5877,8 @@ function ImportStudio({ auth, onAnalysis, latest, analysisCount, onOpenLatest })
           ))}
         </details>
       )}
+
+      {busy !== 'suggest' && <NextModelsPanel models={coverage?.next_models} />}
 
     </div>
   );
