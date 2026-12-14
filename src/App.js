@@ -5620,6 +5620,7 @@ const LT_ICONS = {
   sparkle: <path d="M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.4l-1.8-4.9L5 9.7l5.2-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" />,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></>,
   moon: <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />,
+  lock: <><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>,
   link: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>,
 };
 function LtIcon({ name, size = 16, stroke = 1.8 }) {
@@ -5724,34 +5725,45 @@ function ThemeToggle({ theme, onToggle }) {
 }
 
 // ─── Inloggning ───────────────────────────────────────────────────────────
-function ParetoIllustration() {
-  // Principskiss: kumulativ andel av värdet mot andel av artiklarna (typisk 80/15/5-fördelning)
-  const pts = [[0, 0], [5, 42], [10, 60], [20, 80], [35, 89], [50, 95], [70, 98.2], [100, 100]];
-  const W = 480, H = 150, px = (x) => 28 + (x / 100) * (W - 40), py = (y) => H - 22 - (y / 100) * (H - 34);
-  const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${px(x).toFixed(1)},${py(y).toFixed(1)}`).join(' ');
+// Förhandsvisning av startsidan på inloggningen: visar vad kunden får, i kundens språk.
+// Talen kommer från demolagret och märks som exempel.
+function LoginPreview() {
+  const kpis = [
+    { label: 'Kapital att frigöra', value: '23,6', unit: 'Mkr', basis: 'Beräknad', tone: 'accent' },
+    { label: 'Gångtid att spara', value: '18,3', unit: 'h/år', basis: 'Uppskattad', tone: 'green' },
+    { label: 'Riskerar brist', value: '43', unit: 'artiklar', basis: 'Beräknad', tone: 'red' },
+  ];
+  const todo = [
+    ['Beställ eller påskynda 43 kritiska artiklar', '529 tkr'],
+    ['Minska överlager i 72 artiklar', '23,3 Mkr'],
+    ['Avveckla dött lager, 20 artiklar', '330 tkr'],
+  ];
   return (
-    <figure className="lt-pareto" aria-label="Principskiss av ABC-fördelning">
-      <div className="lt-pareto-head">
-        <b>ABC-principen</b>
-        <span className="lt-eyebrow">Andel av lagervärdet</span>
+    <figure className="lt-preview" aria-label="Exempel på startsidan">
+      <div className="lt-preview-bar">
+        <span className="lt-preview-dots"><i /><i /><i /></span>
+        <span>Startsida · Demolager</span>
+        <span className="lt-preview-tag">Exempel</span>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img">
-        <rect x={px(0)} y={py(100)} width={px(20) - px(0)} height={py(0) - py(100)} fill="var(--accent-soft)" />
-        {[0, 50, 100].map(y => (
-          <g key={y}>
-            <line x1={px(0)} x2={px(100)} y1={py(y)} y2={py(y)} stroke="var(--border)" />
-            <text x={px(0) - 6} y={py(y) + 3} textAnchor="end" fontSize="9" fill="var(--text3)" fontFamily="var(--mono)">{y}</text>
-          </g>
-        ))}
-        <path d={d} fill="none" stroke="var(--accent)" strokeWidth="2" />
-        <line x1={px(20)} x2={px(20)} y1={py(0)} y2={py(80)} stroke="var(--text3)" strokeDasharray="3 3" />
-        <line x1={px(0)} x2={px(20)} y1={py(80)} y2={py(80)} stroke="var(--text3)" strokeDasharray="3 3" />
-        <circle cx={px(20)} cy={py(80)} r="3.5" fill="var(--accent)" />
-        <text x={px(20) + 10} y={py(80) + 20} fontSize="10.5" fill="var(--text)" fontFamily="var(--mono)">20 % av artiklarna ≈ 80 % av värdet</text>
-        {[['A', 10], ['B', 35], ['C', 75]].map(([l, x]) => (
-          <text key={l} x={px(x)} y={H - 6} textAnchor="middle" fontSize="10" fill="var(--text2)" fontFamily="var(--mono)">{l}</text>
-        ))}
-      </svg>
+      <div className="lt-preview-body">
+        <div className="lt-preview-eyebrow">Läget</div>
+        <div className="lt-preview-title">Beställ eller påskynda 43 kritiska artiklar</div>
+        <div className="lt-preview-kpis">
+          {kpis.map(k => (
+            <div key={k.label} className={`lt-preview-kpi is-${k.tone}`}>
+              <span className="lt-preview-kpi-label">{k.label}</span>
+              <span className="lt-preview-kpi-value">{k.value}<small>{k.unit}</small></span>
+              <span className={`lt-chip ${k.basis === 'Beräknad' ? 'lt-chip-ok' : 'lt-chip-warn'}`}><span className="dot" />{k.basis}</span>
+            </div>
+          ))}
+        </div>
+        <div className="lt-preview-eyebrow">Gör detta först</div>
+        <ol className="lt-preview-todo">
+          {todo.map(([t, v], i) => (
+            <li key={t}><span className="n">{i + 1}</span><span className="t">{t}</span><span className="v">{v}</span></li>
+          ))}
+        </ol>
+      </div>
     </figure>
   );
 }
@@ -5794,24 +5806,25 @@ function LoginPage({ onLogin, notice, theme, onToggleTheme }) {
         <Brand size={30} />
         <div className="lt-auth-pitch">
           <div className="lt-eyebrow">Lageroptimering för supply chain</div>
-          <h1>Varje artikel på rätt nivå. Varje krona i arbete.</h1>
-          <p>Ladda upp exporten från ert affärssystem. Logitide förstår kolumnerna, räknar säkerhetslager,
-            inköpsbehov och kapitalbindning — och visar vad som ska göras först.</p>
+          <h1>Varje artikel på rätt nivå. <span>Varje krona i arbete.</span></h1>
+          <p>Ladda upp exporten från ert affärssystem. Logitide visar vad som binder kapital,
+            vad som riskerar brist och vad ni ska göra först, i kronor och timmar.</p>
         </div>
-        <ParetoIllustration />
+        <LoginPreview />
         <ul className="lt-auth-points">
-          <li><b>ABC × XYZ</b>Servicenivå per ABC-klass, inte en siffra för hela lagret</li>
-          <li><b>SS = Z·√(LT·σ²+d²·σ²LT)</b>Statistiskt säkerhetslager med ledtidsvariation</li>
-          <li><b>AI-mappning</b>Förstår era kolumnnamn — ni behöver inte städa filen</li>
+          <li><b>Åtgärder i ordning</b>Varje fynd med åtgärd och värde i kronor</li>
+          <li><b>Märkta tal</b>Beräknad eller Uppskattad, så ni vet vad som håller</li>
+          <li><b>Förstår er fil</b>Kolumnerna känns igen, ni behöver inte städa</li>
         </ul>
-        <div className="lt-auth-foot"><span>Logitide Optimizer v3.0</span><span>Byggd för svenska lager</span></div>
+        <div className="lt-auth-foot"><span>Logitide Optimizer</span><span>Byggd för svenska lager</span></div>
       </aside>
 
       <main className="lt-auth-main">
         {onToggleTheme && <ThemeToggle theme={theme} onToggle={onToggleTheme} />}
         <form className="lt-auth-card" onSubmit={handleLogin} noValidate>
-          <h2>Logga in</h2>
-          <p>Fortsätt till din lageranalys.</p>
+          <div className="lt-auth-mark"><LogoMark size={40} /></div>
+          <h2>Välkommen tillbaka</h2>
+          <p>Logga in för att fortsätta till dina kunder och analyser.</p>
           {notice && !error && <div className="lt-alert lt-alert-info" role="status"><LtIcon name="info" /><span>{notice}</span></div>}
           <label className="lt-field">
             <span>E-post</span>
@@ -5832,8 +5845,12 @@ function LoginPage({ onLogin, notice, theme, onToggleTheme }) {
             disabled={loading || !email || !password}>
             {loading ? <><span className="lt-spinner" /> Loggar in…</> : 'Logga in'}
           </button>
-          <p className="lt-auth-help">Saknar du konto? Kontakta din Logitide-kontakt så skapar vi en inloggning för ert företag.</p>
+          <p className="lt-auth-help">Saknar du konto eller har glömt lösenordet? Kontakta din Logitide-kontakt så hjälper vi dig.</p>
         </form>
+        <div className="lt-auth-legal">
+          <span><LtIcon name="lock" size={12} stroke={2} /> Krypterad anslutning</span>
+          <span>© {new Date().getFullYear()} Logitide</span>
+        </div>
       </main>
     </div>
   );
