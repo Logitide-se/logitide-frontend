@@ -8,7 +8,7 @@ import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import {
-  SHELF_HEIGHT, LEVELS, themeHeatColor, rackPosition, toWorld, cellKey, moveText, summary, cameraPose, bounds, aisleLabels,
+  SHELF_HEIGHT, LEVELS, heatThresholds, heatBand, bandRange, HEAT_BANDS, rackPosition, toWorld, cellKey, moveText, summary, cameraPose, bounds, aisleLabels,
 } from './lager3dLogic';
 import './Lager3D.css';
 
@@ -51,6 +51,7 @@ export default function Lager3D({ scene, pick, customer, onClose, onDownloadUsd 
   const [hoverCell, setHoverCell] = useState(null);
   const [glError, setGlError] = useState(false);
   const cells = scene.cells;
+  const th = useMemo(() => heatThresholds(scene.cells.map(c => c.before)), [scene]);
   const byKey = useMemo(() => Object.fromEntries(cells.map(c => [cellKey(c), c])), [cells]);
   const sum = summary(scene, pick);
   const layout = scene.layout;
@@ -68,10 +69,10 @@ export default function Lager3D({ scene, pick, customer, onClose, onDownloadUsd 
     const bg = new THREE.Color(cssVar(wrapRef.current, '--bg', '#0E0F13'));
     const isLight = bg.getHSL({}).l > 0.5;
     const rgb = (c) => { const x = new THREE.Color(c); return [x.r, x.g, x.b]; };
-    const red = rgb(cssVar(wrapRef.current, '--red', '#F2555A'));
-    const base = rgb(cssVar(wrapRef.current, isLight ? '--bg4' : '--border-strong', isLight ? '#E7E7EA' : '#303036'));
     const textCol = cssVar(wrapRef.current, '--text', '#EDEDEF');
-    const heat = (v) => themeHeatColor(v, scene.max, base, red);
+    // Samma färgklasser som värmekartan (CSS-variablerna --heat-0 … --heat-4 i App.css)
+    const bandCol = [0, 1, 2, 3, 4].map(b => rgb(cssVar(wrapRef.current, `--heat-${b}`, ['#2A2A30', '#45454D', '#77737F', '#F5A524', '#F2555A'][b])));
+    const heat = (v) => bandCol[heatBand(v, th)];
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setClearColor(bg);
     mount.appendChild(renderer.domElement);
@@ -333,7 +334,7 @@ export default function Lager3D({ scene, pick, customer, onClose, onDownloadUsd 
       mount.innerHTML = '';
       api.current = {};
     };
-  }, [scene, cells, layout]);
+  }, [scene, cells, layout, th]);
 
   useEffect(() => { api.current.setMode3d?.(mode); }, [mode]);
   useEffect(() => { api.current.drawRoute?.(mode, showRoute); }, [mode, showRoute]);
@@ -389,13 +390,19 @@ export default function Lager3D({ scene, pick, customer, onClose, onDownloadUsd 
           <div className="l3d-tip" ref={tipRef} hidden={!hc}>
             {hc && <>
               <b>Gång {hc.gang}, sektion {hc.sektion}</b>
-              <span>{nf(after ? hc.after : hc.before)} plock/dag{hc.hot_far && !after ? ' · het men långt bort' : ''}</span>
+              <span>{nf(after ? hc.after : hc.before)} plock/dag · {HEAT_BANDS.find(b => b.band === heatBand(after ? hc.after : hc.before, th))?.label.toLowerCase()}{hc.hot_far && !after ? ' · het men långt bort' : ''}</span>
             </>}
           </div>
           <div className="l3d-legend">
-            <span>Plock per dag</span>
-            <i className="l3d-scale" />
-            <span className="l3d-scale-ends"><span>0</span><span>{nf(scene.max)}</span></span>
+            <span className="l3d-legend-title">Plock per dag och sektion</span>
+            {HEAT_BANDS.map(b => (
+              <span key={b.band} className="l3d-legend-row l3d-band-row">
+                <i className={`l3d-band b${b.band}`} />
+                <span>{b.label}</span>
+                <em>{bandRange(b.band, th)}</em>
+              </span>
+            ))}
+            <span className="l3d-legend-note">Gränserna är dagens plock. Med förslaget används samma gränser.</span>
             {!after && <span className="l3d-legend-row"><i className="l3d-sw-hot" /> Het men långt från packningen</span>}
             {showRoute && <span className="l3d-legend-row"><i className="l3d-sw-route" /> Plockrunda</span>}
             {((showMoves && after) || cell?.moves_in || cell?.moves_out) ? <span className="l3d-legend-row"><i className="l3d-sw-move" /> Flytt (pilen pekar på nya platsen)</span> : null}
@@ -430,7 +437,7 @@ export default function Lager3D({ scene, pick, customer, onClose, onDownloadUsd 
               </div>
               <details className="l3d-how">
                 <summary>Så räknas det</summary>
-                <p>Färgen är plock per dag i sektionen, samma skala som värmekartan och 3D-filen. {scene.basis_note}.</p>
+                <p>Färgen visar var sektionen ligger bland alla sektioner med plock: röd = de 10 % med mest plock per dag, orange = nästa 20 %, grå = resten. Gränserna står i förklaringen och är desamma som i värmekartan. Talen är oförändrade. {scene.basis_note}.</p>
                 <p>I dag: plocklistan i platsordning med dagens placering. Med förslaget: samma orderrader med flyttförslaget och kortaste ordning. Meter räknas längs gångarna med byte via främre eller bakre tvärgången, samma modell som under Slotting.</p>
                 <p><span className="lt-chip lt-chip-warn"><span className="dot" />{scene.basis}</span></p>
               </details>

@@ -560,6 +560,8 @@ input { font-family: inherit; }
   --orange: #F5A524; --orange-soft: rgba(245, 165, 36, 0.12);
   --red: #F2555A;    --red-soft: rgba(242, 85, 90, 0.12);
   --purple: #A78BFA;
+  /* Värmekartan och 3D-vyn: klasser efter rang (inget, lägsta hälften, nästa 20 %, nästa 20 %, hetast 10 %) */
+  --heat-0: #2B2B31; --heat-1: #45454D; --heat-2: #77737F; --heat-3: #F5A524; --heat-4: #F2555A;
   --blue: var(--accent);
 
   --shadow: none;
@@ -590,6 +592,7 @@ input { font-family: inherit; }
   --orange: #C77C02; --orange-soft: rgba(199, 124, 2, 0.10);
   --red: #D92D34;    --red-soft: rgba(217, 45, 52, 0.08);
   --purple: #7C3AED;
+  --heat-0: #ECECEF; --heat-1: #D2D2D8; --heat-2: #A4A1AE; --heat-3: #EE9B26; --heat-4: #D92D34;
   --shadow: 0 1px 2px rgba(16, 16, 20, 0.06);
   --shadow-pop: 0 16px 48px rgba(16, 16, 20, 0.14);
   --chip-text: #fff;
@@ -1671,3 +1674,6 @@ body { font-family: var(--font); letter-spacing: -0.005em; -webkit-font-smoothin
 .lt-model-btns .lt-btn { display: inline-flex; align-items: center; gap: 6px; }
 .l3d-loading { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: var(--bg); color: var(--text2); }
 .lt-start-noheat { margin: 0 0 12px; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 8px; }
+.lt-start-heat-bands { display: inline-flex; gap: 12px; flex-wrap: wrap; }
+.lt-start-heat-bands > span { display: inline-flex; align-items: center; gap: 5px; }
+.lt-start-heat-bands i { width: 12px; height: 10px; border-radius: 2px; display: inline-block; }
