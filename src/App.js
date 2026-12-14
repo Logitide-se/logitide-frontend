@@ -2333,6 +2333,135 @@ function DataAlertsPanel({ alerts }) {
   );
 }
 
+// ─── Kategorisering som styr: policy, kurva och uppspelning ───────────────
+const DT_COLORS = { 'jämn': 'var(--green)', 'oregelbunden': 'var(--blue)', 'sporadisk': 'var(--orange)', 'klumpig': 'var(--red)', 'för lite data': 'var(--text3)' };
+
+function ServiceCurve({ curve }) {
+  const ref = React.useRef(null);
+  const [w, setW] = useState(560);
+  React.useEffect(() => {
+    if (!ref.current) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(280, e.contentRect.width)));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
+  const pts = curve?.points || [];
+  if (pts.length < 2) return null;
+  const h = 220, pl = 64, pr = 16, pt = 14, pb = 34;
+  const xs = pts.map(p => p.service_pct), ys = pts.map(p => p.ss_value_sek);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y1 = Math.max(...ys, curve.current_ss_value_sek || 0) * 1.08;
+  const X = v => pl + (v - x0) / (x1 - x0) * (w - pl - pr);
+  const Y = v => pt + (1 - v / y1) * (h - pt - pb);
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.service_pct).toFixed(1)},${Y(p.ss_value_sek).toFixed(1)}`).join(' ');
+  const cur = curve.current_ss_value_sek;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(t => t * y1);
+  const p95 = pts.find(p => p.service_pct === 95), p98 = pts.find(p => p.service_pct === 98);
+  return (
+    <div ref={ref} style={{ width: '100%' }}>
+      <svg width={w} height={h} role="img" aria-label="Säkerhetslagrets värde i kronor mot servicenivå">
+        {ticks.map((t, i) => (
+          <g key={i}>
+            <line x1={pl} x2={w - pr} y1={Y(t)} y2={Y(t)} stroke="var(--border)" strokeWidth="1" />
+            <text x={pl - 8} y={Y(t) + 4} textAnchor="end" fontSize="11" fill="var(--text2)">{fmtMoney(t).v} {fmtMoney(t).u}</text>
+          </g>
+        ))}
+        {pts.filter((p, i) => i === 0 || i === pts.length - 1 || (X(p.service_pct) - X(pts[i - 1].service_pct) > 26 && X(pts[pts.length - 1].service_pct) - X(p.service_pct) > 26))
+          .map(p => <text key={p.service_pct} x={X(p.service_pct)} y={h - 12} textAnchor="middle" fontSize="11" fill="var(--text2)">{nf(p.service_pct, 1).replace(',0', '')}</text>)}
+        <path d={path} fill="none" stroke="var(--blue)" strokeWidth="2.5" />
+        {pts.map(p => <circle key={p.service_pct} cx={X(p.service_pct)} cy={Y(p.ss_value_sek)} r="3.5" fill="var(--blue)"><title>{`${nf(p.service_pct, 1)} %: ${fmtKr(p.ss_value_sek)}`}</title></circle>)}
+        {cur > 0 && (
+          <g>
+            <line x1={pl} x2={w - pr} y1={Y(cur)} y2={Y(cur)} stroke="var(--text)" strokeDasharray="4 4" strokeWidth="1" />
+            <text x={pl + 8} y={Y(cur) - 6} textAnchor="start" fontSize="11" fill="var(--text)">Säkerhetslager i dag {fmtMoney(cur).v} {fmtMoney(cur).u}</text>
+          </g>
+        )}
+        <text x={(pl + w - pr) / 2} y={h} textAnchor="middle" fontSize="11" fill="var(--text3)">Servicenivå, % (cykelservice)</text>
+      </svg>
+      {p95 && p98 && (
+        <p className="lt-hint" style={{ margin: '6px 0 0' }}>
+          Att gå från 95 % till 98 % kostar <b>{fmtKr(p98.ss_value_sek - p95.ss_value_sek)}</b> mer i säkerhetslager.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function CategoryPanel({ category }) {
+  if (!category?.matrix) return null;
+  const m = category.matrix, rp = category.replay;
+  const types = Object.entries(m.demand_types || {}).sort((a, b) => b[1] - a[1]);
+  const total = types.reduce((s, [, n]) => s + n, 0) || 1;
+  const cell = (a, x) => m.cells.find(c => c.abc === a && c.xyz === x) || {};
+  const methodTxt = (ms) => Object.entries(ms || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${fmt(n)}`).join(' · ');
+  const delta = m.ss_policy_delta_sek || 0;
+  return (
+    <section className="lt-panel lt-panel-pad lt-cat" style={{ marginBottom: 16 }}>
+      <div className="lt-eyebrow">Kategorisering</div>
+      <h2 className="lt-cat-h2">Varje ruta får sin servicenivå och sin metod</h2>
+      <p className="lt-hint" style={{ margin: '0 0 14px', maxWidth: 760 }}>
+        ABC efter värde gånger XYZ efter variation. Jämna artiklar räknas med normalfördelning. Sporadiska och klumpiga får säkerhetslager ur sina faktiska uttag, eftersom normalfördelningen ger fel svar för dem. Utgående artiklar får inget säkerhetslager.
+      </p>
+
+      <div className="lt-cat-types" role="img" aria-label="Fördelning av efterfrågetyper">
+        {types.map(([t, n]) => <i key={t} style={{ width: `${n / total * 100}%`, background: DT_COLORS[t] || 'var(--text3)' }} title={`${t}: ${fmt(n)}`} />)}
+      </div>
+      <div className="lt-cat-legend">
+        {types.map(([t, n]) => <span key={t}><span className="lt-cat-dot" style={{ background: DT_COLORS[t] }} />{t[0].toUpperCase() + t.slice(1)} <b>{fmt(n)}</b></span>)}
+        {m.lifecycle?.['utgående'] ? <span>Utgående <b>{fmt(m.lifecycle['utgående'])}</b></span> : null}
+        {m.lifecycle?.ny ? <span>Nya <b>{fmt(m.lifecycle.ny)}</b></span> : null}
+      </div>
+
+      <div className="lt-cat-grid">
+        <div className="lt-cat-matrix">
+          <span />
+          {['X', 'Y', 'Z'].map(x => <span key={x} className="lt-cat-axis">{x} {x === 'X' ? 'jämn' : x === 'Y' ? 'varierar' : 'oförutsägbar'}</span>)}
+          {['A', 'B', 'C'].map(a => (
+            <React.Fragment key={a}>
+              <span className="lt-cat-axis">{a}</span>
+              {['X', 'Y', 'Z'].map(x => {
+                const c = cell(a, x);
+                return (
+                  <div key={x} className={`lt-cat-cell${c.count ? '' : ' is-empty'}`} title={methodTxt(c.methods)}>
+                    <b>{fmt(c.count || 0)}</b><span>artiklar</span>
+                    {c.count ? <>
+                      <span className="lt-cat-val">{fmtMoney(c.stock_value_sek).v} {fmtMoney(c.stock_value_sek).u}</span>
+                      {c.service_target_pct != null && <span className="lt-cat-tgt">Mål {nf(c.service_target_pct, 1)} %</span>}
+                    </> : null}
+                  </div>
+                );
+              })}
+            </React.Fragment>
+          ))}
+        </div>
+        <div>
+          <h3 className="lt-start-h3">Vad kostar servicenivån?</h3>
+          <ServiceCurve curve={category.curve} />
+        </div>
+      </div>
+
+      <div className="lt-cat-foot">
+        <div>
+          <div className="lt-eyebrow">Policyn mot motorn</div>
+          <p style={{ margin: '4px 0 0' }}>
+            {delta === 0 ? 'Policyn ger samma säkerhetslager som i dag för den här filen.'
+              : <>Med metod per kategori blir säkerhetslagret <b>{fmtKr(Math.abs(delta))} {delta < 0 ? 'lägre' : 'högre'}</b>.</>}
+          </p>
+          <p className="lt-hint" style={{ margin: '2px 0 0' }}>{methodTxt(m.methods)}</p>
+        </div>
+        {rp && (
+          <div>
+            <div className="lt-eyebrow" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>Uppspelning av {rp.months} månader <BasisChip basis={rp.basis?.basis} note={rp.basis?.why} /></div>
+            <p style={{ margin: '4px 0 0' }}>
+              Med föreslagna beställningspunkter hade <b>{nf(rp.fill_rate_pct, rp.fill_rate_pct >= 99.5 ? 2 : 1)} %</b> av efterfrågan levererats direkt, och snittlagret hade varit <b>{fmtMoney(rp.avg_stock_value_sek).v} {fmtMoney(rp.avg_stock_value_sek).u}</b> mot <b>{fmtMoney(rp.current_stock_value_sek).v} {fmtMoney(rp.current_stock_value_sek).u}</b> i dag.
+            </p>
+            <p className="lt-hint" style={{ margin: '2px 0 0' }}>{fmt(rp.articles_with_stockout)} av {fmt(rp.articles)} artiklar hade minst en dag med brist.</p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 // ─── Startsida: tre nyckeltal, värmekarta, åtgärder med värde ─────────────
 function heatColor(t) {
   // Från ytans färg till rött; kvadratrot så att svaga rutor syns
@@ -2884,6 +3013,7 @@ function AbcXyzTab({ data }) {
 
   return (
     <div className="tab-content" style={{ paddingTop: 0 }}>
+      <CategoryPanel category={data.category} />
       <style>{`
         .abcxyz-grid { display: grid; grid-template-columns: 1fr 280px; gap: 16px; align-items: start; }
         @media (max-width: 900px) { .abcxyz-grid { grid-template-columns: 1fr; } }
