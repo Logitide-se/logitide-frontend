@@ -1848,6 +1848,8 @@ function PurchasingTab({ data }) {
     setExporting(false);
   };
 
+  const riskKpi = (data.start?.kpis || []).find(k => k.key === 'risk');
+  const buyActions = (data.start?.actions || []).filter(x => x.tab === 'purchasing');
   let brief;
   if (!toOrder.length && !expedite.length) {
     brief = { tone: 'good', title: 'Inget behöver beställas just nu',
@@ -1855,7 +1857,8 @@ function PurchasingTab({ data }) {
   } else {
     brief = {
       tone: lateCount ? 'crit' : 'warn',
-      title: `${fmt(counted.length)} artiklar ska beställas${hasCost ? ` för ${fmtKr(countedValue)}` : ''}${moqHeld.length ? ` + ${fmt(moqHeld.length)} MOQ att kontrollera` : ''}`,
+      title: `${fmt(counted.length)} artiklar ska beställas${hasCost ? ` för ${fmtMoney(countedValue).v} ${fmtMoney(countedValue).u}` : ''}`,
+      lead: critCount ? `${fmt(critCount)} artiklar är kritiska${lateCount ? `, och ${fmt(lateCount)} blir brist även om ni beställer idag` : ''}.` : `Inga kritiska artiklar.${moqHeld.length ? ` ${fmt(moqHeld.length)} MOQ-förslag att kontrollera.` : ''}`,
       text: [
         critCount ? `${fmt(critCount)} är kritiska${hasCost && critRisk ? `: förbrukning för ${fmtKr(critRisk)} täcks inte innan påfyllning kan komma` : ''}${expedite.length ? ` (${fmt(critCount - expedite.length)} i listan, ${fmt(expedite.length)} att påskynda)` : ''}` : null,
         lateCount ? `Varav ${fmt(lateCount)} blir brist även om ni beställer idag` : null,
@@ -1876,22 +1879,26 @@ function PurchasingTab({ data }) {
 
   return (
     <div className="tab-content lt-overview">
-      <section className={`lt-brief ${brief.tone}`}>
-        <div className="lt-brief-main">
-          <div className="lt-eyebrow">Inköp</div>
-          <h2>{brief.title}</h2>
-          <p>{brief.text}</p>
-          {toOrder.length > 0 && (
-            <div className="lt-po-progress">
-              <div className="lt-minibar" role="img" aria-label={`${reviewed} av ${toOrder.length} granskade`}>
-                <span className="seg lt-po-progress-fill" style={{ width: `${Math.round(reviewed / toOrder.length * 100)}%` }} />
-              </div>
-              <span className="lt-hint lt-num">{fmt(reviewed)} av {fmt(toOrder.length)} granskade · {fmt(approved.length)} godkända{hasCost && approved.length ? ` för ${fmtKr(valueOf(approved))}` : ''}</span>
-            </div>
-          )}
-        </div>
-        {active.length > 0 && (
-          <div className="lt-po-export">
+      <TabLead
+        eyebrow="Inköp" tone={brief.tone} basis={riskKpi?.basis}
+        title={brief.title}
+        lead={brief.lead}
+        kpis={[
+          { label: 'Förbrukning i risk', tone: critCount ? 'risk' : 'neutral',
+            value: hasCost ? fmtMoney(critRisk || 0).v : fmt(critCount), unit: hasCost ? fmtMoney(critRisk || 0).u : 'artiklar',
+            sub: critCount ? `${fmt(critCount)} kritiska artiklar tar slut innan ny leverans kan komma` : 'inga kritiska artiklar',
+            basis: riskKpi?.basis,
+            tooltip: 'Samma tal som i Översikten och sidhuvudet: artiklar som tar slut innan en ny leverans hinner komma.\nI risk = förbrukning som inte täcks innan påfyllning × inköpspris.' },
+          { label: 'Att beställa', tone: 'capital',
+            value: hasCost ? fmtMoney(countedValue).v : fmt(counted.length), unit: hasCost ? fmtMoney(countedValue).u : 'artiklar',
+            sub: `${fmt(counted.length)} artiklar hos ${fmt(suppliers)} leverantörer${hasCost && moqHeld.length ? ` · ${fmtKr(valueOf(moqHeld))} MOQ att kontrollera` : ''}` },
+          { label: 'Beställ idag', tone: todayCount ? 'warn' : 'neutral', value: fmt(todayCount), unit: 'artiklar',
+            sub: [lateCount ? `varav ${fmt(lateCount)} för sent` : null, weekCount ? `${fmt(weekCount)} till inom 7 dagar` : null, expedite.length ? `${fmt(expedite.length)} att påskynda` : null].filter(Boolean).join(' · ') || 'sista dag är idag eller passerad',
+            tooltip: 'Sista beställningsdag = den sista dagen du kan beställa utan att lagret tar slut:\nidag + (täcktid − ledtid). Täcktiden räknar med saldo och alla öppna order.' },
+        ]}
+        actions={buyActions.map(x => ({ ...x, onClick: () => setView(expedite.length && !toOrder.length ? 'expedite' : 'order') }))}
+        aside={active.length > 0 && (
+          <>
             <button className="lt-btn lt-btn-primary lt-btn-lg" disabled={exporting}
               onClick={() => doExport(approved.length ? approved : active, approved.length > 0)}>
               {exporting ? <span className="lt-spinner" style={{ width: 14, height: 14 }} /> : null}
@@ -1899,24 +1906,18 @@ function PurchasingTab({ data }) {
             </button>
             <span className="lt-hint">Excel med en flik per leverantör</span>
             {exportError && <span className="lt-hint lt-crit-text">{exportError}</span>}
-          </div>
+            {toOrder.length > 0 && (
+              <div className="lt-po-progress" style={{ width: 220 }}>
+                <div className="lt-minibar" role="img" aria-label={`${reviewed} av ${toOrder.length} granskade`}>
+                  <span className="seg lt-po-progress-fill" style={{ width: `${Math.round(reviewed / toOrder.length * 100)}%` }} />
+                </div>
+                <span className="lt-hint lt-num">{fmt(reviewed)} av {fmt(toOrder.length)} granskade · {fmt(approved.length)} godkända{hasCost && approved.length ? ` för ${fmtKr(valueOf(approved))}` : ''}</span>
+              </div>
+            )}
+          </>
         )}
-      </section>
-
-      <div className="lt-kpi-row">
-        <KpiTile label="Kritiska" tone={critCount ? 'crit' : null} value={fmt(critCount)}
-          sub={critCount ? (hasCost && critRisk ? `${fmtKr(critRisk)} i risk` : 'tar slut innan ny leverans kan komma') : 'inga artiklar'}
-          tooltip={"Samma tal som i Översikten och sidhuvudet: artiklar som tar slut innan en ny leverans hinner komma.\nI risk = förbrukning som inte täcks innan påfyllning × inköpspris."} />
-        <KpiTile label="Beställ idag" tone={todayCount ? 'warn' : null} value={fmt(todayCount)}
-          sub={[lateCount ? `varav ${fmt(lateCount)} för sent` : null, weekCount ? `${fmt(weekCount)} till inom 7 dagar` : null].filter(Boolean).join(' · ') || 'sista dag är idag eller passerad'}
-          tooltip={"Sista beställningsdag = den sista dagen du kan beställa utan att lagret tar slut:\nidag + (täcktid − ledtid). Täcktiden räknar med saldo och alla öppna order.\nFör sent = täcktiden är kortare än ledtiden: även med order idag blir det brist i ungefär (ledtid − täcktid) dagar."} />
-        <KpiTile label="Ordervärde" value={hasCost ? fmtMoney(countedValue).v : '—'} unit={hasCost ? fmtMoney(countedValue).u : null}
-          sub={hasCost ? `${fmtKr(valueOf(approved))} godkänt${moqHeld.length ? ` · ${fmtKr(valueOf(moqHeld))} MOQ att kontrollera` : ''}` : 'Kräver inköpspris i filen'} />
-        <KpiTile label="Leverantörer" value={fmt(suppliers)} sub={`${fmt(active.length)} orderrader`} />
-        <KpiTile label="Påskynda" tone={expedite.length ? 'warn' : null} value={fmt(expedite.length)}
-          sub="beställda men kommer för sent"
-          tooltip={"Artiklar där en order redan är lagd men saldot tar slut innan leveransen kommer, eller där leveransen är försenad."} />
-      </div>
+        details={brief.text}
+      />
 
       <section className="lt-panel">
         <div className="lt-panel-head lt-po-head">
@@ -2121,6 +2122,8 @@ function SlottingTab({ data }) {
   const fmtV = (x) => (x == null || Number.isNaN(Number(x)) ? '—'
     : Number(x).toLocaleString('sv-SE', { minimumFractionDigits: x < 1 ? 2 : 1, maximumFractionDigits: x < 1 ? 2 : 1 }));
 
+  const pk = data.pick;
+  const slotActions = (data.start?.actions || []).filter(x => x.tab === 'slotting');
   let brief;
   if (!placementKnown) {
     brief = { title: `${fmt(articles.length)} artiklar har fått en plockklass`,
@@ -2147,18 +2150,26 @@ function SlottingTab({ data }) {
 
   return (
     <div className="tab-content lt-overview">
-      <section className="lt-brief good lt-slot-brief">
-        <div className="lt-brief-main">
-          <div className="lt-eyebrow">Slotting</div>
-          <h2>{brief.title}</h2>
-          <p>{brief.text}</p>
-        </div>
-        {(moves.length > 0 || noLocList.length > 0) && (
+      <TabLead
+        eyebrow="Slotting" tone="good" basis={pk ? { basis: pk.basis, why: pk.basis_note } : null}
+        title={pk?.walk_hours_saved_per_year != null
+          ? `Plockarna kan gå ${nf(pk.walk_hours_saved_per_year, 1)} timmar mindre per år`
+          : brief.title}
+        lead={pk?.walk_hours_saved_per_year != null ? brief.title + '.' : null}
+        kpis={pk?.meters_per_day ? [
+          { label: 'Gångtid att spara', tone: 'hours', value: nf(pk.walk_hours_saved_per_year, 1), unit: 'h/år',
+            sub: 'med smartare plockrundor och flyttar', basis: { basis: pk.basis, why: pk.basis_note } },
+          { label: 'Gångväg per dag', tone: 'neutral', value: fmt(pk.meters_per_day.moved_m), unit: 'm',
+            sub: `i dag ${fmt(pk.meters_per_day.base_m)} m · ${nf(pk.saving_pct?.routes_and_moves, 1)} % kortare` },
+        ] : []}
+        actions={slotActions}
+        aside={(moves.length > 0 || noLocList.length > 0) && (
           <button className="lt-btn lt-btn-primary lt-btn-lg" onClick={() => slotCsv(placementKnown ? moves : noLocList)}>
             Exportera flyttlista
           </button>
         )}
-      </section>
+        details={brief.text}
+      />
 
       {summary.slot_unit_measured_count > 0 && (
         <p className="lt-hint" style={{ margin: '0 0 12px' }}>
@@ -2361,25 +2372,27 @@ function OrdersTab({ data }) {
   const v = o.volume, d = o.daily, s = o.staffing, p = o.pareto;
   const peakWd = Math.max(...o.weekday.map(x => x.avg_lines));
   const peakH = o.hour ? Math.max(...o.hour.map(x => x.avg_lines)) : null;
-  const kpis = [
-    { label: 'Rader per dag', value: nf(d.avg, 0), sub: `${fmt(v.lines)} rader på ${fmt(v.active_days)} dagar` },
-    { label: 'Toppdag (P95)', value: nf(d.p95, 0), sub: `${nf(d.peak_factor, 2)} gånger snittet · max ${fmt(d.max)}`, tone: 'warn' },
-    { label: 'Rader per order', value: nf(o.per_order.avg_lines, 1), sub: `${fmt(v.orders)} ordrar · ${nf(o.per_order.avg_qty_per_line, 1)} st per rad` },
-    { label: 'Plockare en toppdag', value: nf(s.pickers_p95_day, 1), sub: `vid ${nf(s.lines_per_hour, 0)} rader/timme, ${nf(s.hours_per_day, 0)} h`, basis: s.basis },
-  ];
+  const peakDay = o.weekday.find(x => x.avg_lines === peakWd);
   return (
     <div className="tab-content lt-overview">
-      <section className="lt-brief good">
-        <div className="lt-brief-main">
-          <div className="lt-eyebrow" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>Orderprofil <BasisChip basis={o.basis.basis} note={o.basis.why} /></div>
-          <h2>{nf(p.share_articles_for_80pct, 0)} % av artiklarna står för 80 % av plocken</h2>
-          <p>Toppdagarna har {nf(d.p95, 0)} rader, {nf((d.peak_factor - 1) * 100, 0)} % mer än en vanlig dag. {s.peak_hour != null ? `Mest plockas kl ${s.peak_hour}.` : ''} Underlaget är {fmt(v.lines)} orderrader från {v.first} till {v.last}.</p>
-        </div>
-      </section>
-
-      <div className="lt-kpi-row">
-        {kpis.map(k => <KpiTile key={k.label} label={k.label} value={k.value} sub={k.sub} tone={k.tone} basis={k.basis} />)}
-      </div>
+      <TabLead
+        eyebrow="Orderprofil" tone="good" basis={o.basis}
+        title={`${nf(p.share_articles_for_80pct, 0)} % av artiklarna står för 80 % av plocken`}
+        lead={`Toppdagarna har ${nf(d.p95, 0)} rader, ${nf((d.peak_factor - 1) * 100, 0)} % mer än en vanlig dag.${s.peak_hour != null ? ` Mest plockas kl ${s.peak_hour}.` : ''}`}
+        kpis={[
+          { label: 'Rader per dag', tone: 'neutral', value: nf(d.avg, 0), unit: 'rader',
+            sub: `${nf(o.per_order.avg_lines, 1)} rader per order · ${fmt(v.orders)} ordrar` },
+          { label: 'Toppdag (P95)', tone: 'warn', value: nf(d.p95, 0), unit: 'rader',
+            sub: `${nf(d.peak_factor, 2)} gånger snittet · max ${fmt(d.max)}` },
+          { label: 'Plockare en toppdag', tone: 'hours', value: nf(s.pickers_p95_day, 1), unit: 'plockare',
+            sub: `vid ${nf(s.lines_per_hour, 0)} rader/timme, ${nf(s.hours_per_day, 0)} h`, basis: s.basis },
+        ]}
+        actions={peakDay ? [{ key: 'peak', kind: 'time',
+          title: `Planera bemanningen efter ${peakDay.day.toLowerCase()}${s.peak_hour != null ? ` och kl ${s.peak_hour}` : ''}`,
+          why: `${peakDay.day} är veckans tyngsta dag med ${nf(peakDay.avg_lines, 0)} rader i snitt.`,
+          value_text: nf(d.p95, 0), value_unit: 'rader', value_label: 'en toppdag' }] : []}
+        details={`Underlaget är ${fmt(v.lines)} orderrader på ${fmt(v.active_days)} dagar, från ${v.first} till ${v.last}. Toppdag = den 95:e percentilen av raderna per dag. Plockare = rader en toppdag delat med ${nf(s.lines_per_hour, 0)} rader per timme och ${nf(s.hours_per_day, 0)} timmar.`}
+      />
 
       <div className="lt-ord-grid">
         <section className="lt-panel lt-panel-pad">
@@ -2726,6 +2739,72 @@ function StartPanel({ start, onNavigate }) {
   );
 }
 
+// ─── Översta raden i varje flik ────────────────────────────────────────────
+// Samma upplägg som startsidan: en mening om läget, två eller tre nyckeltal i kronor eller timmar,
+// och vad man bör göra först med värdet. Talen kommer oförändrade från motorn; inget räknas här.
+// details = den längre förklaringen, som ligger kvar bakom "Så räknas det".
+const actionValue = (a) => (a.value_sek != null ? fmtMoney(a.value_sek)
+  : a.value_hours != null ? { v: nf(a.value_hours, 1), u: 'h/år' }
+  : a.value_text != null ? { v: a.value_text, u: a.value_unit || '' } : null);
+
+function TabLead({ eyebrow, basis, title, lead, kpis = [], actions = [], aside, details, tone = 'neutral' }) {
+  const shown = kpis.filter(Boolean);
+  return (
+    <section className={`lt-panel lt-start lt-lead is-${tone}`}>
+      <div className="lt-lead-top">
+        <div className="lt-start-head">
+          <div className="lt-lead-eyebrow"><span className="lt-eyebrow">{eyebrow}</span>{basis && <BasisChip basis={basis.basis} note={basis.why} />}</div>
+          <h2>{title}</h2>
+          {lead && <p className="lt-hint" style={{ margin: 0 }}>{lead}</p>}
+        </div>
+        {aside && <div className="lt-lead-aside">{aside}</div>}
+      </div>
+      {shown.length > 0 && (
+        <div className={`lt-start-kpis lt-lead-kpis n${shown.length}`}>
+          {shown.map(k => (
+            <div key={k.label} className={`lt-start-kpi ${k.tone || 'neutral'}`} title={k.tooltip || ''}>
+              <span className="lt-start-kpi-label">{k.label}</span>
+              <span className="lt-start-kpi-value">{k.value}{k.unit && <small>{k.unit}</small>}</span>
+              {k.sub && <span className="lt-start-kpi-sub">{k.sub}</span>}
+              {k.basis && <BasisChip basis={k.basis.basis} note={k.basis.why} />}
+            </div>
+          ))}
+        </div>
+      )}
+      {actions.length > 0 && (
+        <div className="lt-lead-actions">
+          <h3 className="lt-start-h3">Gör detta först</h3>
+          <ol className="lt-start-actions">
+            {actions.map((a, i) => {
+              const val = actionValue(a);
+              const Tag = a.onClick ? 'button' : 'div';
+              return (
+                <li key={a.key || a.title}>
+                  <Tag type={a.onClick ? 'button' : undefined} onClick={a.onClick} className={a.onClick ? '' : 'lt-start-act-static'}>
+                    <span className={`lt-start-num ${a.kind || ''}`}>{i + 1}</span>
+                    <span className="lt-start-act">
+                      <b>{a.title}</b>
+                      {a.why && <span className="lt-hint">{a.why}</span>}
+                      {a.basis && <BasisChip basis={a.basis.basis} note={a.basis.why} />}
+                    </span>
+                    {val && <span className="lt-start-val"><b>{val.v} <small>{val.u}</small></b><span className="lt-hint">{a.value_label}</span></span>}
+                  </Tag>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+      {details && (
+        <details className="lt-lead-details">
+          <summary>Så räknas det</summary>
+          <div>{details}</div>
+        </details>
+      )}
+    </section>
+  );
+}
+
 // ─── Plockrutter och gångväg (från API:ts plockmodul) ──────────────────────
 // Märkt Uppskattad: plockdagar simuleras från förbrukningen tills orderrader finns.
 function BasisChip({ basis, note }) {
@@ -2754,8 +2833,8 @@ function PickPanel({ pick }) {
       </div>
       <p style={{ margin: '6px 0 14px' }}>
         Plockarna går cirka <b>{fmt(m.base_m)} m per dag</b>. Med smartare rutter och {fmt(moves.length)} flyttar blir det{' '}
-        <b>{fmt(m.moved_m)} m</b>, alltså <b>{nf(sp.routes_and_moves, 0)} % kortare</b>
-        {pick.walk_hours_saved_per_year != null ? <> och cirka <b>{fmt(Math.round(pick.walk_hours_saved_per_year))} timmar per år</b> i sparad gångtid</> : null}
+        <b>{fmt(m.moved_m)} m</b>, alltså <b>{nf(sp.routes_and_moves, 1)} % kortare</b>
+        {pick.walk_hours_saved_per_year != null ? <> och <b>{nf(pick.walk_hours_saved_per_year, 1)} timmar per år</b> i sparad gångtid</> : null}
         {pick.sek_saved_per_year ? <> (≈ {fmt(pick.sek_saved_per_year)} kr/år)</> : null}.
       </p>
       <div style={{ display: 'grid', gap: 8, maxWidth: 560 }}>
@@ -2858,7 +2937,7 @@ function CapitalTab({ data }) {
     );
   }
   return <CapitalView summary={summary} overstock={overstock} deadStock={deadStock} tab={tab} setTab={setTab}
-    bridge={data.start?.capital_bridge} />;
+    bridge={data.start?.capital_bridge} start={data.start} />;
 }
 
 // Från dagens lager till målnivån, steg för steg (vattenfall). Talen kommer från motorn (start.capital_bridge):
@@ -2941,7 +3020,9 @@ function capitalCsv(rows, kind, targetDays) {
   URL.revokeObjectURL(url);
 }
 
-function CapitalView({ summary, overstock, deadStock, tab, setTab, bridge }) {
+function CapitalView({ summary, overstock, deadStock, tab, setTab, bridge, start }) {
+  const capKpi = (start?.kpis || []).find(k => k.key === 'capital');
+  const capActions = (start?.actions || []).filter(x => x.tab === 'capital');
   const [query, setQuery] = useState('');
   const [abc, setAbc] = useState('Alla');
   const [showAll, setShowAll] = useState(false);
@@ -2960,44 +3041,44 @@ function CapitalView({ summary, overstock, deadStock, tab, setTab, bridge }) {
   const empty = overstock.length === 0 && deadStock.length === 0;
   return (
     <div className="tab-content lt-overview">
-      <section className={`lt-brief ${empty ? 'good' : 'over'}`}>
-        <div className="lt-brief-main">
-          <div className="lt-eyebrow">Kapital</div>
-          <h2>{empty ? 'Inget kapital ligger över målet' : `${fmtKr(overV + deadV)} ligger över målet`}</h2>
-          <p>
-            {[
-              overstock.length ? `${fmtKr(overV)} i överlager på ${fmt(overstock.length)} artiklar${noPrice ? ` (${fmt(noPrice)} utan pris)` : ''}${orderOnly ? ` (${fmt(orderOnly)} där överlagret är en öppen order, 0 kr i hyllan än)` : ''}` : null,
-              deadStock.length ? `${fmtKr(deadV)} i dött lager på ${fmt(deadStock.length)} artiklar` : null,
-            ].filter(Boolean).join(' och ')}{empty ? '' : '. '}
-            Lagervärdet är {fmtKr(total)}{badPct != null && !empty ? `, så ${fmtPct(badPct)} ligger över målet` : ''}.
-            {' '}Överlager = lager som räcker mer än ett år. Kronorna är det som ligger över {fmt(target)} dagars förbrukning. Dött lager = saldo utan förbrukning.
-          </p>
-        </div>
-        {!empty && (
-          <div className="lt-po-export">
+      <TabLead
+        eyebrow="Kapital" tone={empty ? 'good' : 'over'} basis={capKpi?.basis}
+        title={empty ? 'Inget kapital ligger över målet'
+          : `${fmtMoney(overV + deadV).v} ${fmtMoney(overV + deadV).u} kan frigöras nu${bridge?.potential_sek != null ? `, upp till ${fmtMoney(bridge.potential_sek).v} ${fmtMoney(bridge.potential_sek).u} med ny styrning` : ''}`}
+        lead={empty ? 'Inget överlager över målet och inget dött lager.' : `Överlager över ${fmt(target)} dagars förbrukning och dött lager, av ett lagervärde på ${fmtMoney(total).v} ${fmtMoney(total).u}.`}
+        kpis={empty ? [] : [
+          { label: 'Kan frigöras nu', tone: 'capital', value: fmtMoney(overV + deadV).v, unit: fmtMoney(overV + deadV).u,
+            sub: `överlager ${fmtKr(overV)} · dött lager ${fmtKr(deadV)}`, basis: capKpi?.basis,
+            tooltip: `Överlager över ${target} dagars förbrukning + dött lager. Samma tal som på startsidan.` },
+          bridge?.potential_sek != null ? { label: 'Upp till med ny styrning', tone: 'neutral', value: fmtMoney(bridge.potential_sek).v, unit: fmtMoney(bridge.potential_sek).u,
+            sub: 'netto ner till målnivån, påfyllnad avdragen', basis: capKpi?.potential_basis,
+            tooltip: capKpi?.potential_basis?.why || '' } : null,
+          { label: 'Lagervärde i dag', tone: LEVEL_TONE[healthLevel(badPct, healthTargets(summary).capital)] === 'crit' ? 'risk' : 'neutral',
+            value: fmtMoney(total).v, unit: fmtMoney(total).u,
+            sub: badPct != null ? `${fmtPct(badPct)} ligger över målet` : null,
+            tooltip: 'Saldo × inköpspris för alla artiklar med pris.' },
+        ]}
+        actions={capActions.map(x => ({ ...x, onClick: () => setTab(x.key === 'dead' ? 'dead' : 'overstock') }))}
+        aside={!empty && (
+          <>
             <button className="lt-btn lt-btn-primary lt-btn-lg" onClick={() => capitalCsv(list, tab, target)}>
               Exportera {tab === 'dead' ? 'dött lager' : 'överlager'}
             </button>
             <span className="lt-hint">Excel-fil (CSV) med listan som visas</span>
-          </div>
+          </>
         )}
-      </section>
+        details={empty ? null : <>
+          {[
+            overstock.length ? `${fmtKr(overV)} i överlager på ${fmt(overstock.length)} artiklar${noPrice ? ` (${fmt(noPrice)} utan pris)` : ''}${orderOnly ? ` (${fmt(orderOnly)} där överlagret är en öppen order, 0 kr i hyllan än)` : ''}` : null,
+            deadStock.length ? `${fmtKr(deadV)} i dött lager på ${fmt(deadStock.length)} artiklar` : null,
+          ].filter(Boolean).join(' och ')}.{' '}
+          Lagervärdet är {fmtKr(total)}{badPct != null ? `, så ${fmtPct(badPct)} ligger över målet` : ''}.
+          {' '}Överlager = lager som räcker mer än ett år. Kronorna är det som ligger över {fmt(target)} dagars förbrukning. Dött lager = saldo utan förbrukning.
+          {' '}Klicka på Överlager eller Dött lager i listan nedan för att se artiklarna.
+        </>}
+      />
 
       {bridge && <CapitalBridge b={bridge} />}
-
-      <div className="lt-kpi-row lt-kpi-row-4">
-        <KpiTile label="Lagervärde" value={fmtMoney(total).v} unit={fmtMoney(total).u} sub={fmtKr(total)}
-          tooltip="Saldo × inköpspris för alla artiklar med pris." />
-        <KpiTile label="Över målet" tone={LEVEL_TONE[healthLevel(badPct, healthTargets(summary).capital)] || null} value={badPct == null ? '—' : fmtDec(badPct)} unit="%"
-          sub={`${fmtKr(overV + deadV)} av lagervärdet`}
-          tooltip={"Överlager över målet + dött lager, som andel av lagervärdet.\nSamma tal och samma mål som Kapital i riktvisaren."} />
-        <KpiTile label="Överlager" tone="over" value={fmt(overstock.length)} sub={`${fmtKr(overV)} över ${fmt(target)} dagar`}
-          onClick={() => setTab('overstock')}
-          tooltip={`Kronorna är bara det som ligger över ${target} dagars förbrukning, inte hela saldot.`} />
-        <KpiTile label="Dött lager" tone="dead" value={fmt(deadStock.length)} sub={`${fmtKr(deadV)} utan förbrukning`}
-          onClick={() => setTab('dead')}
-          tooltip="Saldo > 0 men ingen förbrukning i filen. Hela lagervärdet räknas." />
-      </div>
 
       <section className="lt-panel">
         <div className="lt-panel-head lt-po-head">
@@ -3180,6 +3261,36 @@ function AbcOnlyView({ articles, summary }) {
   );
 }
 
+// Översta raden i ABC/XYZ: värdet i A, tillgängligheten och vad servicenivån kostar. Talen är motorns.
+function AbcLead({ data }) {
+  const s = data.summary || {};
+  const A = data.abc_distribution?.A;
+  const curve = data.category?.curve, rp = data.category?.replay;
+  const pts = curve?.points || [];
+  const p95 = pts.find(x => x.service_pct === 95), p98 = pts.find(x => x.service_pct === 98);
+  if (!A) return null;
+  const hasCost = s.has_cost_data && A.value_sek > 0;
+  return (
+    <TabLead
+      eyebrow="ABC/XYZ" tone="over"
+      title={hasCost ? `A-artiklarna binder ${fmtMoney(A.value_sek).v} ${fmtMoney(A.value_sek).u}, ${nf(A.pct, 0)} % av lagervärdet` : `${fmt(A.count)} A-artiklar styr det mesta av lagret`}
+      lead={`${fmt(A.count)} A-artiklar ska ha högst servicenivå${s.service_targets?.A ? ` (${s.service_targets.A} %)` : ''}. B och C kan hållas med mindre säkerhetslager.`}
+      kpis={[
+        s.a_service_level_pct != null ? { label: 'A-artiklar utan bristrisk', tone: s.a_at_risk > 0 ? 'warn' : 'good',
+          value: nf(s.a_service_level_pct, 1), unit: '%',
+          sub: s.a_at_risk > 0 ? `${fmt(s.a_at_risk)} av ${fmt(s.a_articles_with_demand)} A-artiklar riskerar brist` : 'inga A-artiklar riskerar brist',
+          basis: s.basis?.a_service_level_pct } : null,
+        curve?.current_ss_value_sek != null ? { label: 'Säkerhetslager i dag', tone: 'neutral',
+          value: fmtMoney(curve.current_ss_value_sek).v, unit: fmtMoney(curve.current_ss_value_sek).u,
+          sub: p95 && p98 ? `95 % → 98 % service kostar ${fmtKr(p98.ss_value_sek - p95.ss_value_sek)} mer` : null } : null,
+        rp?.fill_rate_pct != null ? { label: 'Levererat direkt, förra året', tone: 'good',
+          value: nf(rp.fill_rate_pct, 2), unit: '%',
+          sub: `uppspelning av ${fmt(rp.months)} månader med föreslagna beställningspunkter`, basis: rp.basis } : null,
+      ]}
+    />
+  );
+}
+
 function AbcXyzTab({ data }) {
   const { articles, summary } = data;
   const hasCost = summary.has_cost_data;
@@ -3241,7 +3352,8 @@ function AbcXyzTab({ data }) {
   if (cz.count > 0) insights.push({ tone: 'muted', text: `${fmt(cz.count)} CZ — lågt värde och ojämn förbrukning. Granska om de behöver lagerföras eller kan beställas mot order.` });
 
   return (
-    <div className="tab-content" style={{ paddingTop: 0 }}>
+    <div className="tab-content">
+      <AbcLead data={data} />
       <CategoryPanel category={data.category} />
       <style>{`
         .abcxyz-grid { display: grid; grid-template-columns: 1fr 280px; gap: 16px; align-items: start; }
