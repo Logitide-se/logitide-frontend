@@ -2595,6 +2595,55 @@ function StartHeatmap({ h }) {
   );
 }
 
+// NVIDIA Omniverse: ladda ned lagret som 3D-modell (OpenUSD). Färgerna är samma som i lagerkartan.
+function ModelExport({ heatmap }) {
+  const customer = useCustomer();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [engine, setEngine] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    fetch(`${API}/engine`).then(r => (r.ok ? r.json() : null)).then(d => { if (alive) setEngine(d); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const download = async () => {
+    setBusy(true); setErr('');
+    try {
+      const res = await fetch(`${API}/export/usd`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ heatmap, customer: customer?.name || '' }),
+      });
+      if (!res.ok) throw new Error(await readError(res, 'Det gick inte att skapa 3D-modellen.'));
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const el = document.createElement('a');
+      el.href = url; el.download = `logitide_lager_3d_${new Date().toISOString().slice(0, 10)}.usda`;
+      document.body.appendChild(el); el.click(); el.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      setErr(e.message || 'Det gick inte att skapa 3D-modellen.');
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="lt-model">
+      <div className="lt-model-text">
+        <b>Se lagret i 3D</b>
+        <span className="lt-hint">En hylla per sektion med samma färgskala som kartan. Öppnas i NVIDIA Omniverse eller annan USD-visare.</span>
+        {engine && (
+          <span className="lt-hint lt-model-engine">
+            Ruttberäkning: processorn{engine.cuopt && engine.gpu ? ` · NVIDIA cuOpt finns på ${engine.gpu}` : ' · NVIDIA cuOpt kan kopplas in när servern har grafikkort'}
+          </span>
+        )}
+        {err && <span className="lt-model-err">{err}</span>}
+      </div>
+      <button type="button" className="lt-btn" onClick={download} disabled={busy}>
+        <Icon name="download" size={14} /> {busy ? 'Skapar…' : 'Ladda ned 3D-modell'}
+      </button>
+    </div>
+  );
+}
+
 function StartPanel({ start, onNavigate }) {
   if (!start?.kpis) return null;
   const h = start.heatmap;
@@ -2634,6 +2683,7 @@ function StartPanel({ start, onNavigate }) {
               Varje ruta är en sektion. {h.near_quarter_share_pct != null ? <>Bara <b>{nf(h.near_quarter_share_pct, 0)} %</b> av plocken ligger i den närmaste fjärdedelen av lagret.</> : null}
             </p>
             <StartHeatmap h={h} />
+            <ModelExport heatmap={h} />
           </div>
         )}
         <div>
