@@ -429,7 +429,9 @@ function DataQualityBanner({ summary, dataQuality }) {
   const [expanded, setExpanded] = useState(false);
   const missing = [];
   if (!summary.has_cost_data) missing.push({ field: 'Inköpspris (cost)', impact: 'Kapitalanalys och ordervärde kan inte beräknas' });
-  if (!summary.has_location_data) missing.push({ field: 'Lagerplats', impact: 'Slotting ger plockklass och föreslagen zon, men ingen flyttlista' });
+  if (!summary.has_location_data) missing.push(summary.has_raw_location
+    ? { field: 'Zoner för lagerplatserna', impact: 'Lagerplatserna finns men kunde inte kopplas till zoner. Ställ in zoner under Inställningar för att få en flyttlista' }
+    : { field: 'Lagerplats', impact: 'Slotting ger plockklass och föreslagen zon, men ingen flyttlista' });
   if (!summary.has_lead_time_data) missing.push({ field: 'Ledtid (lead_time_days)', impact: 'Standardvärde 14 dagar används — justera för er verklighet' });
   if (missing.length === 0) return null;
   return (
@@ -2122,7 +2124,9 @@ function SlottingTab({ data }) {
   let brief;
   if (!placementKnown) {
     brief = { title: `${fmt(articles.length)} artiklar har fått en plockklass`,
-      text: 'Filen saknar lagerplatser, så Logitide föreslår en zon per artikel utifrån hur ofta den plockas. Lägg till lagerplats i filen för att få en flyttlista.' };
+      text: summary.has_raw_location
+        ? 'Filen har lagerplatser, men de kunde inte kopplas till zoner. Logitide föreslår en zon per artikel utifrån hur ofta den plockas. Ställ in zoner under Inställningar och kör analysen igen för att få en flyttlista.'
+        : 'Filen saknar lagerplatser, så Logitide föreslår en zon per artikel utifrån hur ofta den plockas. Lägg till lagerplats i filen för att få en flyttlista.' };
   } else if (summary.articles_to_move === 0) {
     brief = { title: 'Alla artiklar står i rätt zon', text: 'Ingen flytt behövs utifrån plockfrekvensen just nu.' };
   } else {
@@ -2759,7 +2763,7 @@ function PickPanel({ pick }) {
       <p className="lt-hint" style={{ marginTop: 12 }}>
         Uppskattad: {pick.basis_note}. Lagret läses som {fmt(lay.gangar)} gångar med {fmt(lay.sektioner)} sektioner
         ({nf(lay.gang_m, 1)} m mellan gångar, {nf(lay.sektion_m, 1)} m per sektion) utifrån {fmt(pick.articles_with_location)} lagerpositioner.
-        Med orderrader från affärssystemet blir siffran uppmätt i stället för uppskattad.
+        {String(pick.basis_note || '').includes('orderraderna') ? '' : 'Med orderrader från affärssystemet blir siffran uppmätt i stället för uppskattad.'}
       </p>
       {moves.length > 0 && (
         <>
@@ -4590,7 +4594,9 @@ function DataCheck({ validation, summary, articles = [], defaultOpen = false }) 
   const warnings = validation?.warnings || [];
   const missing = [];
   if (!summary.has_cost_data) missing.push('Inköpspris saknas — kapital och ordervärde kan inte räknas');
-  if (!summary.has_location_data) missing.push('Lagerplats saknas — slotting ger plockklass och föreslagen zon, men ingen flyttlista');
+  if (!summary.has_location_data) missing.push(summary.has_raw_location
+    ? 'Lagerplatserna kunde inte kopplas till zoner — ställ in zoner under Inställningar för att få en flyttlista'
+    : 'Lagerplats saknas — slotting ger plockklass och föreslagen zon, men ingen flyttlista');
   if (!summary.has_lead_time_data) missing.push('Ledtid saknas — standard 14 dagar används');
   else if (summary.lead_time_default_count > 0) missing.push(`Ledtid saknas för ${fmt(summary.lead_time_default_count)} artiklar — standardvärde används för dem`);
   if (summary.orders_late > 0) missing.push(`${fmt(summary.orders_late)} öppna order har passerat leveransdatum — de räknas som på väg`);
